@@ -1,0 +1,14 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/
+
+# Packaging & temporary files
+*.zip
+*.crx
+*.pem
+tmp/
+scratch/

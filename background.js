@@ -1,0 +1,914 @@
+const ORIGIN = 'https://kalkulator-imputasi.32apps.id';
+const DEFAULT_FILTER = {
+  kab: '3273',
+  kategori: 'G',
+  kelompok: '',
+  cek: 'dalam rentang',
+  upah: 'lolos',
+  status: 'belum',
+  q: '',
+  hal: '1'
+};
+
+const STORAGE_KEYS = {
+  PROCESSED: 'processedItems',
+  FILTER: 'filterConfig',
+  OPTIONS: 'autoOptions',
+  POPUP: 'popupState'
+};
+
+const runner = {
+  running: false,
+  stopRequested: false,
+  pausedForLogin: false,
+  listTabId: null,
+  listUrl: '',
+  activeBgTabId: null,
+  total: 0,
+  done: 0,
+  successCount: 0,
+  skippedCount: 0,
+  errorCount: 0,
+  currentItem: null,
+  queue: [],
+  logs: [],
+  autoContinue: false,
+  pendingAutoStartTabId: null,
+  delayMs: 500,
+  savedCreds: null // memory-only optional auto-relogin for current SW lifetime
+};
+
+function nowTime() {
+  const d = new Date();
+  return d.toLocaleTimeString('id-ID', { hour12: false });
+}
+
+function addLog(text, level = 'info') {
+  runner.logs.unshift({ time: nowTime(), level, text });
+  if (runner.logs.length > 120) {
+    runner.logs.length = 120;
+  }
+}
+
+function buildFilterUrl(filter) {
+  const f = { ...DEFAULT_FILTER, ...(filter || {}) };
+  const params = new URLSearchParams();
+  params.set('kab', f.kab ?? '');
+  params.set('kategori', f.kategori ?? '');
+  params.set('kelompok', f.kelompok ?? '');
+  params.set('cek', f.cek ?? '');
+  params.set('upah', f.upah ?? '');
+  params.set('status', f.status ?? '');
+  params.set('q', f.q ?? '');
+  if (f.hal && String(f.hal).trim() !== '' && String(f.hal).trim() !== '1') {
+    params.set('hal', String(f.hal).trim());
+  } else if (f.hal && String(f.hal).trim() === '1') {
+    params.set('hal', '1');
+  }
+  return `${ORIGIN}/?${params.toString()}`;
+}
+
+function getPublicState() {
+  return {
+    running: runner.running,
+    stopRequested: runner.stopRequested,
+    pausedForLogin: runner.pausedForLogin,
+    listTabId: runner.listTabId,
+    listUrl: runner.listUrl,
+    total: runner.total,
+    done: runner.done,
+    successCount: runner.successCount,
+    skippedCount: runner.skippedCount,
+    errorCount: runner.errorCount,
+    currentItem: runner.currentItem,
+    remainingCount: runner.queue.length,
+    logs: runner.logs.slice(0, 60)
+  };
+}
+
+async function broadcastToOriginTabs(message) {
+  try {
+    const tabs = await chrome.tabs.query({ url: `${ORIGIN}/*` });
+    await Promise.all(
+      tabs.map((t) =>
+        chrome.tabs.sendMessage(t.id, message).catch(() => {})
+      )
+    );
+  } catch {
+    // ignore
+  }
+}
+
+async function broadcastState() {
+  await broadcastToOriginTabs({ type: 'BATCH_STATE', state: getPublicState() });
+}
+
+async function getProcessedItems() {
+  const data = await chrome.storage.local.get(STORAGE_KEYS.PROCESSED);
+  return Array.isArray(data[STORAGE_KEYS.PROCESSED]) ? data[STORAGE_KEYS.PROCESSED] : [];
+}
+
+async function appendProcessedItem(entry) {
+  const items = await getProcessedItems();
+  // Replace existing entry with same ID + timestamp or prepend newest
+  const updated = [entry, ...items].slice(0, 3000);
+  await chrome.storage.local.set({ [STORAGE_KEYS.PROCESSED]: updated });
+  await broadcastToOriginTabs({ type: 'PROCESSED_UPDATED', items: updated, latest: entry });
+  return updated;
+}
+
+async function injectIntoTab(tabId) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content.js']
+    });
+  } catch {
+    // ignore restricted pages
+  }
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  const existing = await chrome.storage.local.get([STORAGE_KEYS.FILTER, STORAGE_KEYS.OPTIONS]);
+  if (!existing[STORAGE_KEYS.FILTER]) {
+    await chrome.storage.local.set({ [STORAGE_KEYS.FILTER]: DEFAULT_FILTER });
+  }
+  if (!existing[STORAGE_KEYS.OPTIONS]) {
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.OPTIONS]: { autoContinue: false, delayMs: 500 }
+    });
+  }
+  const tabs = await chrome.tabs.query({ url: `${ORIGIN}/*` });
+  for (const tab of tabs) {
+    await injectIntoTab(tab.id);
+  }
+});
+
+chrome.action.onClicked.addListener(async (tab) => {
+  if (tab && tab.url && tab.url.startsWith(ORIGIN)) {
+    await injectIntoTab(tab.id);
+    chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_POPUP' }).catch(() => {});
+    return;
+  }
+  const stored = await chrome.storage.local.get(STORAGE_KEYS.FILTER);
+  const url = buildFilterUrl(stored[STORAGE_KEYS.FILTER] || DEFAULT_FILTER);
+  const existingTabs = await chrome.tabs.query({ url: `${ORIGIN}/*` });
+  if (existingTabs.length > 0) {
+    const target = existingTabs[0];
+    await chrome.tabs.update(target.id, { active: true });
+    await injectIntoTab(target.id);
+    chrome.tabs.sendMessage(target.id, { type: 'SHOW_POPUP' }).catch(() => {});
+  } else {
+    await chrome.tabs.create({ url, active: true });
+  }
+});
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function waitForTabComplete(tabId, actionFn, timeoutMs = 30000, requireLoadingTransition = false) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let sawLoading = !requireLoadingTransition;
+    let timer = null;
+
+    const cleanup = () => {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      if (timer) clearTimeout(timer);
+    };
+
+    const finish = (err, tab) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) reject(err);
+      else resolve(tab);
+    };
+
+    const onRemoved = (removedId) => {
+      if (removedId === tabId) {
+        finish(new Error('Tab background ditutup sebelum selesai.'));
+      }
+    };
+
+    const onUpdated = (updatedId, changeInfo, tab) => {
+      if (updatedId !== tabId) return;
+      if (changeInfo.status === 'loading') {
+        sawLoading = true;
+      }
+      if (changeInfo.status === 'complete' && sawLoading) {
+        finish(null, tab);
+      }
+    };
+
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+
+    timer = setTimeout(async () => {
+      try {
+        const current = await chrome.tabs.get(tabId);
+        if (current && current.status === 'complete') {
+          finish(null, current);
+          return;
+        }
+      } catch {
+        // ignore
+      }
+      finish(new Error('Timeout menunggu halaman selesai dimuat.'));
+    }, timeoutMs);
+
+    Promise.resolve()
+      .then(() => actionFn())
+      .then(async () => {
+        if (!requireLoadingTransition && !settled) {
+          try {
+            const current = await chrome.tabs.get(tabId);
+            if (current && current.status === 'complete') {
+              finish(null, current);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      })
+      .catch((err) => finish(err));
+  });
+}
+
+async function safeRemoveTab(tabId) {
+  if (!tabId) return;
+  try {
+    await chrome.tabs.remove(tabId);
+  } catch {
+    // already closed
+  }
+}
+
+// Injected into background detail tab to verify, wait for countdown, and extract details
+function pageInspectAndWaitForButton() {
+  return new Promise((resolve) => {
+    const isLogin =
+      location.pathname === '/login' ||
+      (!!document.querySelector('form input[name="username"]') &&
+        !!document.querySelector('form input[name="password"]'));
+    if (isLogin) {
+      resolve({ needsLogin: true });
+      return;
+    }
+
+    const form = document.querySelector('form[action^="/simpan/"]');
+    const btnTerima = form ? form.querySelector('button[name="aksi"][value="terima"]') : null;
+    const h2 = document.querySelector('h2')?.textContent?.trim() || '';
+
+    if (!form || !btnTerima) {
+      const flash = document.querySelector('.flash')?.textContent?.trim() || '';
+      resolve({
+        skip: true,
+        reason: flash || 'Tombol "Terima usulan" tidak ditemukan (usaha mungkin sudah diputuskan).'
+      });
+      return;
+    }
+
+    const waitUntilReady = () => {
+      const startedAt = Date.now();
+      const maxWaitMs = 22000;
+
+      const checkReady = () => {
+        const tungguEl = document.getElementById('tunggu');
+        const waitText = tungguEl ? tungguEl.textContent.trim() : '';
+        const isDisabled = !!btnTerima.disabled;
+
+        // If page's load listener hasn't disabled the button yet within first 350ms, wait a tiny bit
+        const elapsed = Date.now() - startedAt;
+        if (!isDisabled && waitText === '' && elapsed >= 450) {
+          return true;
+        }
+        return false;
+      };
+
+      const collectAndResolve = () => {
+        // Re-verify cek status == dalam rentang
+        const stEl = document.getElementById('st');
+        const stText = stEl ? stEl.textContent.trim() : '';
+        const hiddenCek = form.querySelector('input[name="cek"]')?.value?.trim() || '';
+        const isDalamRentang = stText.toLowerCase() === 'dalam rentang';
+
+        if (!isDalamRentang) {
+          resolve({
+            skip: true,
+            reason: `Rasio NTB bukan "dalam rentang" (terdeteksi: "${stText || hiddenCek || 'tidak diketahui'}").`
+          });
+          return;
+        }
+
+        const idMatch = location.pathname.match(/\/usaha\/([^/?#]+)/);
+        const actionAttr = form.getAttribute('action') || '';
+        const id = idMatch ? idMatch[1] : actionAttr.replace('/simpan/', '');
+
+        const chips = Array.from(document.querySelectorAll('.chips .chip')).map((el) =>
+          el.textContent.trim()
+        );
+        const kbliChip = chips.find((c) => /^KBLI\s+/i.test(c)) || '';
+        const katChip = chips.find((c) => /^Kategori\s+/i.test(c)) || '';
+        const tkChip = chips.find((c) => /^Tenaga kerja\s+/i.test(c)) || '';
+        const kelasTkChip = chips.find((c) => /^Kelas TK/i.test(c)) || '';
+        const skalaChip = chips.find((c) => /^Skala omzet/i.test(c)) || '';
+        const tahunChip = chips.find((c) => /^Tahun operasi/i.test(c)) || '';
+        const sumberChip = chips.find((c) => /^Sumber\s+/i.test(c)) || '';
+
+        const calloutTexts = Array.from(document.querySelectorAll('.callout .jl li')).map((li) =>
+          li.textContent.trim()
+        );
+        const kegiatanUtama =
+          calloutTexts.find((t) => /^Kegiatan utama:/i.test(t))?.replace(/^Kegiatan utama:\s*/i, '') || '';
+        const produkLayanan =
+          calloutTexts.find((t) => /^Produk\/layanan:/i.test(t))?.replace(/^Produk\/layanan:\s*/i, '') || '';
+        const yangDitemukan =
+          calloutTexts.find((t) => /^Yang ditemukan:/i.test(t))?.replace(/^Yang ditemukan:\s*/i, '') || '';
+        const usulanText =
+          calloutTexts.find((t) => /^Usulan:/i.test(t))?.replace(/^Usulan:\s*/i, '') || '';
+
+        const komponen = Array.from(form.querySelectorAll('table tbody tr')).map((tr) => {
+          const tds = tr.querySelectorAll('td');
+          const td0 = tds[0];
+          const isMissing = !!td0?.querySelector('.pill.warn');
+          let label = '';
+          if (td0) {
+            label = td0.childNodes[0]?.textContent?.trim() || td0.textContent.trim();
+          }
+          const asli = tds[1]?.textContent?.trim() || '';
+          const usulan = tds[2]?.textContent?.trim() || '';
+          const finalVal = tds[3]?.querySelector('input')?.value?.trim() || '';
+          return { nama: label, isMissing, asli, usulan, finalVal };
+        });
+
+        const rentangKategoriEl = Array.from(document.querySelectorAll('aside.side .row')).find((r) =>
+          /Rentang kategori/i.test(r.textContent)
+        );
+
+        const perbandingan = {
+          outputUsulan: document.getElementById('ou')?.textContent?.trim() || '-',
+          outputFinal: document.getElementById('of')?.textContent?.trim() || '-',
+          ntbUsulan: document.getElementById('nu')?.textContent?.trim() || '-',
+          ntbFinal: document.getElementById('nf')?.textContent?.trim() || '-',
+          rasioUsulan: document.getElementById('ru')?.textContent?.trim() || '-',
+          rasioFinal: document.getElementById('r')?.textContent?.trim() || '-',
+          statusRentang: stText || '-',
+          kontrolUsulan: document.getElementById('ku')?.textContent?.trim() || '-',
+          kontrolFinal: document.getElementById('kf')?.textContent?.trim() || '-',
+          rentangKategori: rentangKategoriEl?.querySelector('b')?.textContent?.trim() || '-'
+        };
+
+        resolve({
+          ready: true,
+          details: {
+            id,
+            nama: h2,
+            url: location.href,
+            kbli: kbliChip.replace(/^KBLI\s*/i, ''),
+            kategori: katChip,
+            tahunOperasi: tahunChip.replace(/^Tahun operasi\s*/i, ''),
+            tenagaKerja: tkChip.replace(/^Tenaga kerja\s*/i, ''),
+            kelasTk: kelasTkChip,
+            skalaOmzet: skalaChip,
+            sumber: sumberChip.replace(/^Sumber\s*/i, ''),
+            kegiatanUtama,
+            produkLayanan,
+            yangDitemukan,
+            usulanText,
+            komponen,
+            perbandingan
+          }
+        });
+      };
+
+      if (checkReady()) {
+        collectAndResolve();
+        return;
+      }
+
+      const interval = setInterval(() => {
+        if (checkReady()) {
+          clearInterval(interval);
+          observer.disconnect();
+          collectAndResolve();
+        } else if (Date.now() - startedAt > maxWaitMs) {
+          clearInterval(interval);
+          observer.disconnect();
+          resolve({
+            error: 'Timeout menunggu tombol "Terima usulan" menjadi aktif.'
+          });
+        }
+      }, 250);
+
+      const observer = new MutationObserver(() => {
+        if (checkReady()) {
+          clearInterval(interval);
+          observer.disconnect();
+          collectAndResolve();
+        }
+      });
+
+      observer.observe(form, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+        characterData: true
+      });
+    };
+
+    waitUntilReady();
+  });
+}
+
+function pageClickTerimaUsulan() {
+  const btn = document.querySelector('form[action^="/simpan/"] button[name="aksi"][value="terima"]');
+  if (!btn) {
+    return { ok: false, error: 'Tombol "Terima usulan" tidak ditemukan saat klik.' };
+  }
+  if (btn.disabled) {
+    return { ok: false, error: 'Tombol "Terima usulan" masih nonaktif.' };
+  }
+  btn.click();
+  return { ok: true };
+}
+
+function pageVerifyAfterSubmit() {
+  const isLogin =
+    location.pathname === '/login' ||
+    (!!document.querySelector('form input[name="username"]') &&
+      !!document.querySelector('form input[name="password"]'));
+  if (isLogin) {
+    return { needsLogin: true };
+  }
+  const flashErr = document.querySelector('.flash.error');
+  if (flashErr) {
+    return { ok: false, error: flashErr.textContent.trim() };
+  }
+  const flashOk = document.querySelector('.flash.success, .flash.warn, .flash');
+  const flashText = flashOk ? flashOk.textContent.trim() : '';
+  const stillHasTerimaBtn = !!document.querySelector(
+    'form[action^="/simpan/"] button[name="aksi"][value="terima"]'
+  );
+  if (!stillHasTerimaBtn || !!document.querySelector('.flash.success')) {
+    return {
+      ok: true,
+      flash: flashText || 'Usulan diterima dan berhasil disimpan.',
+      finalUrl: location.href
+    };
+  }
+  return {
+    ok: false,
+    error: flashText || 'Halaman tidak mengonfirmasi penyimpanan usulan.'
+  };
+}
+
+async function performAutoRelogin(creds) {
+  if (!creds || !creds.username) return false;
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({ url: `${ORIGIN}/login`, active: false });
+    await waitForTabComplete(tab.id, () => Promise.resolve(), 20000, false);
+    const submitRes = await waitForTabComplete(
+      tab.id,
+      async () => {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          args: [creds.username, creds.password || creds.username],
+          func: (u, p) => {
+            const uEl = document.querySelector('input[name="username"]');
+            const pEl = document.querySelector('input[name="password"]');
+            const btn = document.querySelector('form button');
+            if (uEl && pEl && btn) {
+              uEl.value = u;
+              pEl.value = p;
+              btn.click();
+            }
+          }
+        });
+      },
+      20000,
+      true
+    );
+    const stillLogin = submitRes?.url?.includes('/login');
+    return !stillLogin;
+  } catch {
+    return false;
+  } finally {
+    if (tab) await safeRemoveTab(tab.id);
+  }
+}
+
+async function processSingleBusiness(item) {
+  let bgTabId = null;
+  try {
+    runner.currentItem = { id: item.id, name: item.name, stage: 'Membuka tab background...' };
+    addLog(`[${item.id}] Membuka ${item.name} di background...`);
+    await broadcastState();
+
+    const created = await chrome.tabs.create({ url: item.url, active: false });
+    bgTabId = created.id;
+    runner.activeBgTabId = bgTabId;
+
+    const bgTab = await waitForTabComplete(
+      bgTabId,
+      () => Promise.resolve(),
+      30000,
+      false
+    );
+
+    if (runner.stopRequested) {
+      return { stopped: true };
+    }
+
+    if (bgTab.url && bgTab.url.includes('/login')) {
+      return { needsLogin: true };
+    }
+
+    runner.currentItem = {
+      id: item.id,
+      name: item.name,
+      stage: 'Menunggu link terbuka sempurna & tombol aktif...'
+    };
+    addLog(`[${item.id}] Menunggu tombol "Terima usulan" aktif...`);
+    await broadcastState();
+
+    const inspectExec = await chrome.scripting.executeScript({
+      target: { tabId: bgTab.id },
+      func: pageInspectAndWaitForButton
+    });
+    const inspectResult = inspectExec?.[0]?.result;
+
+    if (runner.stopRequested) {
+      return { stopped: true };
+    }
+
+    if (!inspectResult) {
+      return { status: 'GAGAL', error: 'Gagal membaca DOM halaman usaha.' };
+    }
+    if (inspectResult.needsLogin) {
+      return { needsLogin: true };
+    }
+    if (inspectResult.skip) {
+      return { status: 'DILEWATI', reason: inspectResult.reason };
+    }
+    if (inspectResult.error) {
+      return { status: 'GAGAL', error: inspectResult.error };
+    }
+
+    const details = inspectResult.details;
+
+    runner.currentItem = {
+      id: item.id,
+      name: item.name,
+      stage: 'Mengklik "Terima usulan" & menunggu simpan...'
+    };
+    addLog(`[${item.id}] Klik "Terima usulan"...`);
+    await broadcastState();
+
+    let clickError = null;
+    await waitForTabComplete(
+      bgTab.id,
+      async () => {
+        const clickExec = await chrome.scripting.executeScript({
+          target: { tabId: bgTab.id },
+          func: pageClickTerimaUsulan
+        });
+        const cr = clickExec?.[0]?.result;
+        if (!cr || !cr.ok) {
+          clickError = cr?.error || 'Gagal mengklik tombol.';
+          throw new Error(clickError);
+        }
+      },
+      30000,
+      true
+    );
+
+    if (clickError) {
+      return { status: 'GAGAL', error: clickError, details };
+    }
+
+    const verifyExec = await chrome.scripting.executeScript({
+      target: { tabId: bgTab.id },
+      func: pageVerifyAfterSubmit
+    });
+    const verifyResult = verifyExec?.[0]?.result;
+
+    if (!verifyResult) {
+      return { status: 'GAGAL', error: 'Gagal memverifikasi hasil submit.', details };
+    }
+    if (verifyResult.needsLogin) {
+      return { needsLogin: true };
+    }
+    if (!verifyResult.ok) {
+      return { status: 'GAGAL', error: verifyResult.error, details };
+    }
+
+    return {
+      status: 'DITERIMA',
+      flash: verifyResult.flash,
+      details
+    };
+  } catch (err) {
+    return { status: 'GAGAL', error: err?.message || String(err) };
+  } finally {
+    if (bgTabId) {
+      await safeRemoveTab(bgTabId);
+    }
+    runner.activeBgTabId = null;
+  }
+}
+
+async function runQueueLoop() {
+  runner.running = true;
+  runner.pausedForLogin = false;
+  await broadcastState();
+
+  while (runner.queue.length > 0 && !runner.stopRequested) {
+    const item = runner.queue[0];
+
+    // Enforce strict filter check on queued item metadata too
+    const cekOk = (item.cek || '').trim().toLowerCase() === 'dalam rentang';
+    const statusOk = (item.status || '').trim().toLowerCase() === 'belum';
+    if (!cekOk || !statusOk) {
+      runner.queue.shift();
+      runner.done += 1;
+      runner.skippedCount += 1;
+      addLog(
+        `[${item.id}] Dilewati (cek="${item.cek}", status="${item.status}").`,
+        'warn'
+      );
+      await broadcastState();
+      continue;
+    }
+
+    let result = await processSingleBusiness(item);
+
+    if (result.needsLogin && runner.savedCreds) {
+      addLog('Sesi habis, mencoba login ulang otomatis...', 'warn');
+      await broadcastState();
+      const relogged = await performAutoRelogin(runner.savedCreds);
+      if (relogged) {
+        addLog('Login ulang berhasil, melanjutkan proses...', 'success');
+        result = await processSingleBusiness(item);
+      }
+    }
+
+    if (result.needsLogin) {
+      runner.running = false;
+      runner.pausedForLogin = true;
+      runner.currentItem = { id: item.id, name: item.name, stage: 'Menunggu login...' };
+      addLog('Sesi memerlukan login! Silakan login melalui popup.', 'warn');
+      await broadcastState();
+      await broadcastToOriginTabs({ type: 'REQUIRE_LOGIN', reason: 'Sesi habis atau belum login.' });
+      return;
+    }
+
+    if (result.stopped || runner.stopRequested) {
+      break;
+    }
+
+    // Item finished (success / skipped / error), dequeue it
+    runner.queue.shift();
+    runner.done += 1;
+
+    const record = {
+      id: item.id,
+      nama: result.details?.nama || item.name,
+      url: item.url,
+      kab: item.kab || '',
+      kbli: result.details?.kbli || item.kbli || '',
+      kategori: result.details?.kategori || item.kat || '',
+      tahunOperasi: result.details?.tahunOperasi || '',
+      tenagaKerja: result.details?.tenagaKerja || '',
+      kelasTk: result.details?.kelasTk || '',
+      skalaOmzet: result.details?.skalaOmzet || '',
+      kegiatanUtama: result.details?.kegiatanUtama || '',
+      produkLayanan: result.details?.produkLayanan || '',
+      yangDitemukan: result.details?.yangDitemukan || '',
+      usulanText: result.details?.usulanText || '',
+      komponen: result.details?.komponen || [],
+      perbandingan: result.details?.perbandingan || {
+        rasioFinal: item.rasio || '-',
+        statusRentang: item.cek || '-',
+        kontrolFinal: item.upah || '-'
+      },
+      hasil: result.status,
+      pesan: result.flash || result.reason || result.error || '',
+      waktu: new Date().toISOString()
+    };
+
+    if (result.status === 'DITERIMA') {
+      runner.successCount += 1;
+      addLog(`[${item.id}] ${record.nama} -> SELESAI (${record.pesan})`, 'success');
+      await appendProcessedItem(record);
+    } else if (result.status === 'DILEWATI') {
+      runner.skippedCount += 1;
+      addLog(`[${item.id}] ${record.nama} -> DILEWATI: ${record.pesan}`, 'warn');
+      await appendProcessedItem(record);
+    } else {
+      runner.errorCount += 1;
+      addLog(`[${item.id}] ${record.nama} -> GAGAL: ${record.pesan}`, 'error');
+      await appendProcessedItem(record);
+    }
+
+    await broadcastState();
+
+    if (runner.queue.length > 0 && !runner.stopRequested && runner.delayMs > 0) {
+      await sleep(runner.delayMs);
+    }
+  }
+
+  const wasStopped = runner.stopRequested;
+  runner.running = false;
+  runner.stopRequested = false;
+  runner.currentItem = null;
+
+  if (wasStopped) {
+    runner.queue = [];
+    addLog('Autoproses dihentikan oleh pengguna.', 'warn');
+    await broadcastState();
+    return;
+  }
+
+  addLog(
+    `Halaman selesai! Berhasil: ${runner.successCount}, Dilewati: ${runner.skippedCount}, Gagal: ${runner.errorCount}.`,
+    'success'
+  );
+  await broadcastState();
+
+  if (runner.autoContinue && runner.listTabId) {
+    addLog('Memuat ulang daftar untuk halaman/antrean berikutnya...', 'info');
+    runner.pendingAutoStartTabId = runner.listTabId;
+    await broadcastState();
+    try {
+      await chrome.tabs.sendMessage(runner.listTabId, { type: 'AUTO_CONTINUE_NEXT' });
+    } catch {
+      runner.pendingAutoStartTabId = null;
+    }
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  (async () => {
+    switch (msg?.type) {
+      case 'GET_INIT_DATA': {
+        const stored = await chrome.storage.local.get([
+          STORAGE_KEYS.PROCESSED,
+          STORAGE_KEYS.FILTER,
+          STORAGE_KEYS.OPTIONS,
+          STORAGE_KEYS.POPUP
+        ]);
+        const shouldAutoStartNext =
+          runner.pendingAutoStartTabId !== null &&
+          sender?.tab?.id === runner.pendingAutoStartTabId;
+        if (shouldAutoStartNext) {
+          runner.pendingAutoStartTabId = null;
+        }
+        sendResponse({
+          ok: true,
+          state: getPublicState(),
+          shouldAutoStartNext,
+          processedItems: Array.isArray(stored[STORAGE_KEYS.PROCESSED])
+            ? stored[STORAGE_KEYS.PROCESSED]
+            : [],
+          filterConfig: stored[STORAGE_KEYS.FILTER] || DEFAULT_FILTER,
+          autoOptions: stored[STORAGE_KEYS.OPTIONS] || { autoContinue: false, delayMs: 500 },
+          popupState: stored[STORAGE_KEYS.POPUP] || { visible: true, minimized: false }
+        });
+        break;
+      }
+
+      case 'SAVE_FILTER_CONFIG': {
+        await chrome.storage.local.set({ [STORAGE_KEYS.FILTER]: msg.filterConfig });
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'SAVE_AUTO_OPTIONS': {
+        await chrome.storage.local.set({ [STORAGE_KEYS.OPTIONS]: msg.autoOptions });
+        runner.autoContinue = !!msg.autoOptions?.autoContinue;
+        runner.delayMs = Math.max(0, Number(msg.autoOptions?.delayMs ?? 500));
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'SAVE_POPUP_STATE': {
+        await chrome.storage.local.set({ [STORAGE_KEYS.POPUP]: msg.popupState });
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'SET_SESSION_CREDS': {
+        runner.savedCreds = msg.remember && msg.username
+          ? { username: msg.username, password: msg.password || msg.username }
+          : null;
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'START_BATCH': {
+        if (runner.running) {
+          sendResponse({ ok: false, error: 'Autoproses sedang berjalan.' });
+          return;
+        }
+        const items = Array.isArray(msg.items) ? msg.items : [];
+        if (items.length === 0) {
+          sendResponse({
+            ok: false,
+            error: 'Tidak ada usaha dengan cek "dalam rentang" dan status "belum" pada halaman ini.'
+          });
+          return;
+        }
+
+        runner.stopRequested = false;
+        runner.pausedForLogin = false;
+        runner.listTabId = sender?.tab?.id || null;
+        runner.listUrl = msg.listUrl || '';
+        runner.queue = items.slice();
+        runner.total = items.length;
+        runner.done = 0;
+        runner.successCount = 0;
+        runner.skippedCount = 0;
+        runner.errorCount = 0;
+        runner.autoContinue = !!msg.autoOptions?.autoContinue;
+        runner.delayMs = Math.max(0, Number(msg.autoOptions?.delayMs ?? 500));
+        if (!msg.keepLogs) {
+          runner.logs = [];
+        }
+        addLog(`Memulai autoproses ${items.length} usaha (cek: dalam rentang, status: belum)...`);
+        sendResponse({ ok: true });
+        runQueueLoop();
+        break;
+      }
+
+      case 'RESUME_AFTER_LOGIN': {
+        if (runner.running) {
+          sendResponse({ ok: false, error: 'Sudah berjalan.' });
+          return;
+        }
+        if (runner.queue.length === 0) {
+          runner.pausedForLogin = false;
+          await broadcastState();
+          sendResponse({ ok: true, empty: true });
+          return;
+        }
+        runner.stopRequested = false;
+        runner.pausedForLogin = false;
+        addLog(`Melanjutkan ${runner.queue.length} usaha tersisa setelah login...`, 'info');
+        sendResponse({ ok: true });
+        runQueueLoop();
+        break;
+      }
+
+      case 'STOP_BATCH': {
+        runner.pendingAutoStartTabId = null;
+        if (!runner.running && !runner.pausedForLogin) {
+          sendResponse({ ok: true });
+          return;
+        }
+        runner.stopRequested = true;
+        runner.pausedForLogin = false;
+        if (runner.activeBgTabId) {
+          await safeRemoveTab(runner.activeBgTabId);
+          runner.activeBgTabId = null;
+        }
+        if (!runner.running) {
+          runner.queue = [];
+          runner.currentItem = null;
+          addLog('Antrean dibatalkan.', 'warn');
+          await broadcastState();
+        }
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'CLEAR_HISTORY': {
+        await chrome.storage.local.set({ [STORAGE_KEYS.PROCESSED]: [] });
+        await broadcastToOriginTabs({ type: 'PROCESSED_UPDATED', items: [] });
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'NAVIGATE_LIST': {
+        const targetUrl = buildFilterUrl(msg.filterConfig);
+        const tabId = sender?.tab?.id;
+        if (tabId) {
+          if (msg.autoStartAfterNav) {
+            runner.pendingAutoStartTabId = tabId;
+          }
+          await chrome.tabs.update(tabId, { url: targetUrl });
+        }
+        sendResponse({ ok: true, url: targetUrl });
+        break;
+      }
+
+      default:
+        sendResponse({ ok: false, error: 'Unknown message type' });
+    }
+  })();
+
+  return true;
+});

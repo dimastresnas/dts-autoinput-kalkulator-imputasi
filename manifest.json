@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "Auto Imputasi Helper",
+  "version": "1.0.0",
+  "description": "Popup di halaman kalkulator-imputasi.32apps.id untuk filter URL, login otomatis, autoproses Terima usulan di background, dan tabel detail usaha.",
+  "permissions": [
+    "tabs",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://kalkulator-imputasi.32apps.id/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://kalkulator-imputasi.32apps.id/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Tampilkan / Sembunyikan Popup Auto Imputasi",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
