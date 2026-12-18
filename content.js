@@ -6,87 +6,140 @@
 
   const ORIGIN = 'https://kalkulator-imputasi.32apps.id';
 
-  const FALLBACK_OPTIONS = {
-    kab: [
-      { value: '', label: 'Semua' },
-      { value: '3273', label: '3273 – Kota Bandung' }
+  const DEFAULT_KATEGORI_OPTIONS = [
+    { value: '', label: 'Semua' },
+    { value: 'A', label: 'A – Pertanian, Kehutanan, dan Perikanan' },
+    { value: 'B', label: 'B – Pertambangan dan Penggalian' },
+    { value: 'C', label: 'C – Industri' },
+    { value: 'D', label: 'D – Penyediaan Listrik, Gas, Uap/Air Panas, dan Udara Dingin' },
+    { value: 'E', label: 'E – Penyediaan Air, Pengelolaan Air Limbah, dan Remediasi' },
+    { value: 'F', label: 'F – Konstruksi' },
+    { value: 'G', label: 'G – Perdagangan Besar dan Eceran' },
+    { value: 'H', label: 'H – Transportasi dan Penyimpanan' },
+    { value: 'I', label: 'I – Aktivitas Penyediaan Akomodasi dan Makan Minum' },
+    { value: 'J', label: 'J – Penerbitan, Penyiaran, dan Distribusi Konten' },
+    { value: 'K', label: 'K – Telekomunikasi, Pemrograman, dan Jasa Informasi' },
+    { value: 'L', label: 'L – Aktivitas Keuangan dan Asuransi' },
+    { value: 'M', label: 'M – Aktivitas Real Estat' },
+    { value: 'N', label: 'N – Aktivitas Profesional, Ilmiah, dan Teknis' },
+    { value: 'O', label: 'O – Aktivitas Administratif dan Penunjang Usaha' },
+    { value: 'P', label: 'P – Administrasi Pemerintahan dan Jaminan Sosial' },
+    { value: 'Q', label: 'Q – Pendidikan' },
+    { value: 'R', label: 'R – Aktivitas Kesehatan Manusia dan Sosial' },
+    { value: 'S', label: 'S – Kesenian, Olahraga, dan Rekreasi' },
+    { value: 'T', label: 'T – Aktivitas Jasa Lainnya' },
+    { value: 'U', label: 'U – Rumah Tangga sebagai Pemberi Kerja' }
+  ];
+
+  const DEFAULT_KAB_OPTIONS = [
+    { value: '', label: 'Semua' },
+    { value: '3273', label: '3273 – Kota Bandung' }
+  ];
+
+  const DEFAULT_SCHEMAS = {
+    keuangan: [
+      { name: 'kab', type: 'select', label: 'Kabupaten/Kota', options: DEFAULT_KAB_OPTIONS },
+      { name: 'kategori', type: 'select', label: 'Kategori', options: DEFAULT_KATEGORI_OPTIONS },
+      {
+        name: 'kelompok',
+        type: 'select',
+        label: 'Kelompok',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'missing', label: 'Ada isian missing' },
+          { value: 'nihil', label: 'Keuangan 0/kosong semua' }
+        ]
+      },
+      {
+        name: 'cek',
+        type: 'select',
+        label: 'Usulan',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'dalam rentang', label: 'dalam rentang' },
+          { value: 'perlu konfirmasi', label: 'perlu konfirmasi' },
+          { value: 'tanpa referensi', label: 'tanpa referensi' },
+          { value: 'pengecualian', label: 'pengecualian' }
+        ]
+      },
+      {
+        name: 'upah',
+        type: 'select',
+        label: 'Kontrol upah',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'langgar', label: 'Upah ≥ NTB (tidak lolos)' },
+          { value: 'lolos', label: 'Upah < NTB (lolos)' }
+        ]
+      },
+      {
+        name: 'nr',
+        type: 'select',
+        label: 'Alasan NR',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'ada', label: 'Ada alasan NR' },
+          { value: '1', label: 'Tidak dapat ditemui' },
+          { value: '2', label: 'Menolak' }
+        ]
+      },
+      {
+        name: 'status',
+        type: 'select',
+        label: 'Keputusan',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'belum', label: 'Belum diputuskan' },
+          { value: 'DITERIMA', label: 'Diterima' },
+          { value: 'DIUBAH', label: 'Diubah' },
+          { value: 'DITOLAK', label: 'Ditolak' },
+          { value: 'DIUSULKAN', label: 'Sudah diusulkan' }
+        ]
+      },
+      { name: 'q', type: 'text', label: 'Cari nama / assignment', placeholder: 'mis. toko' }
     ],
-    kategori: [
-      { value: '', label: 'Semua' },
-      { value: 'A', label: 'A – Pertanian, Kehutanan, dan Perikanan' },
-      { value: 'B', label: 'B – Pertambangan dan Penggalian' },
-      { value: 'C', label: 'C – Industri' },
-      { value: 'D', label: 'D – Penyediaan Listrik, Gas, Uap/Air Panas, dan Udara Dingin' },
-      { value: 'E', label: 'E – Penyediaan Air, Pengelolaan Air Limbah, dan Remediasi' },
-      { value: 'F', label: 'F – Konstruksi' },
-      { value: 'G', label: 'G – Perdagangan Besar dan Eceran' },
-      { value: 'H', label: 'H – Transportasi dan Penyimpanan' },
-      { value: 'I', label: 'I – Aktivitas Penyediaan Akomodasi dan Makan Minum' },
-      { value: 'J', label: 'J – Penerbitan, Penyiaran, dan Distribusi Konten' },
-      { value: 'K', label: 'K – Telekomunikasi, Pemrograman, dan Jasa Informasi' },
-      { value: 'L', label: 'L – Aktivitas Keuangan dan Asuransi' },
-      { value: 'M', label: 'M – Aktivitas Real Estat' },
-      { value: 'N', label: 'N – Aktivitas Profesional, Ilmiah, dan Teknis' },
-      { value: 'O', label: 'O – Aktivitas Administratif dan Penunjang Usaha' },
-      { value: 'P', label: 'P – Administrasi Pemerintahan dan Jaminan Sosial' },
-      { value: 'Q', label: 'Q – Pendidikan' },
-      { value: 'R', label: 'R – Aktivitas Kesehatan Manusia dan Sosial' },
-      { value: 'S', label: 'S – Kesenian, Olahraga, dan Rekreasi' },
-      { value: 'T', label: 'T – Aktivitas Jasa Lainnya' },
-      { value: 'U', label: 'U – Rumah Tangga sebagai Pemberi Kerja' }
-    ],
-    kelompok: [
-      { value: '', label: 'Semua' },
-      { value: 'missing', label: 'Ada isian missing' },
-      { value: 'nihil', label: 'Keuangan 0/kosong semua' }
-    ],
-    cek: [
-      { value: '', label: 'Semua' },
-      { value: 'dalam rentang', label: 'dalam rentang' },
-      { value: 'perlu konfirmasi', label: 'perlu konfirmasi' },
-      { value: 'tanpa referensi', label: 'tanpa referensi' },
-      { value: 'pengecualian', label: 'pengecualian' }
-    ],
-    upah: [
-      { value: '', label: 'Semua' },
-      { value: 'langgar', label: 'Upah ≥ NTB (tidak lolos)' },
-      { value: 'lolos', label: 'Upah < NTB (lolos)' }
-    ],
-    nr: [
-      { value: '', label: 'Semua' },
-      { value: 'ada', label: 'Ada alasan NR' },
-      { value: '1', label: 'Tidak dapat ditemui' },
-      { value: '2', label: 'Menolak' }
-    ],
-    status: [
-      { value: '', label: 'Semua' },
-      { value: 'belum', label: 'Belum diputuskan' },
-      { value: 'DITERIMA', label: 'Diterima' },
-      { value: 'DIUBAH', label: 'Diubah' },
-      { value: 'DITOLAK', label: 'Ditolak' },
-      { value: 'DIUSULKAN', label: 'Sudah diusulkan' }
+    tk: [
+      { name: 'kab', type: 'select', label: 'Kabupaten/Kota', options: DEFAULT_KAB_OPTIONS },
+      { name: 'kategori', type: 'select', label: 'Kategori', options: DEFAULT_KATEGORI_OPTIONS },
+      {
+        name: 'upah',
+        type: 'select',
+        label: 'Upah/gaji',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'ada', label: 'Lebih dari 0' },
+          { value: 'nol', label: '0 atau kosong' }
+        ]
+      },
+      {
+        name: 'status',
+        type: 'select',
+        label: 'Status usulan',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'usulan', label: 'Ada usulan' },
+          { value: 'perlu konfirmasi', label: 'Perlu konfirmasi' },
+          { value: 'belum ada donor', label: 'Belum ada donor' }
+        ]
+      },
+      {
+        name: 'putus',
+        type: 'select',
+        label: 'Keputusan',
+        options: [
+          { value: '', label: 'Semua' },
+          { value: 'belum', label: 'Belum diputuskan' },
+          { value: 'DITERIMA', label: 'Diterima' },
+          { value: 'DIUBAH', label: 'Diubah' },
+          { value: 'DITOLAK', label: 'Ditolak' }
+        ]
+      },
+      { name: 'q', type: 'text', label: 'Cari nama / assignment', placeholder: 'mis. toko' }
     ]
   };
 
-  const uiState = {
-    activeTab: 'filter', // 'filter' | 'table' | 'logs'
-    visible: true,
-    minimized: false,
-    showLogin: false,
-    loginReason: '',
-    batchState: {
-      running: false,
-      pausedForLogin: false,
-      total: 0,
-      done: 0,
-      successCount: 0,
-      skippedCount: 0,
-      errorCount: 0,
-      currentItem: null,
-      logs: []
-    },
-    processedItems: [],
-    filterConfig: {
+  const DEFAULT_FILTER_BY_MODE = {
+    keuangan: {
       kab: '3273',
       kategori: 'G',
       kelompok: '',
@@ -97,6 +150,50 @@
       q: '',
       hal: '1'
     },
+    tk: {
+      kab: '3273',
+      kategori: '',
+      upah: '',
+      status: 'usulan',
+      putus: 'belum',
+      q: '',
+      hal: '1'
+    }
+  };
+
+  const REQUIRED_TAGS = {
+    keuangan: { cek: 'wajib: dalam rentang', status: 'wajib: belum' },
+    tk: { status: 'wajib: usulan', putus: 'wajib: belum' }
+  };
+
+  const uiState = {
+    activeTab: 'filter', // 'filter' | 'table' | 'logs'
+    selectedMode: 'keuangan', // 'keuangan' | 'tk'
+    visible: true,
+    minimized: false,
+    showLogin: false,
+    loginReason: '',
+    batchState: {
+      running: false,
+      pausedForLogin: false,
+      pausedForCaptcha: false,
+      total: 0,
+      done: 0,
+      successCount: 0,
+      skippedCount: 0,
+      errorCount: 0,
+      currentItem: null,
+      logs: []
+    },
+    processedItems: [],
+    schemasByMode: {
+      keuangan: DEFAULT_SCHEMAS.keuangan.map((f) => ({ ...f })),
+      tk: DEFAULT_SCHEMAS.tk.map((f) => ({ ...f }))
+    },
+    filterByMode: {
+      keuangan: { ...DEFAULT_FILTER_BY_MODE.keuangan },
+      tk: { ...DEFAULT_FILTER_BY_MODE.tk }
+    },
     autoOptions: {
       autoContinue: false,
       delayMs: 500
@@ -106,6 +203,21 @@
     expandedRowKey: null,
     pos: { left: null, top: null }
   };
+
+  function detectPageMode() {
+    if (location.pathname === '/tk' || location.pathname.startsWith('/tk/')) {
+      return 'tk';
+    }
+    return 'keuangan';
+  }
+
+  function getActiveFilterConfig() {
+    return uiState.filterByMode[uiState.selectedMode] || DEFAULT_FILTER_BY_MODE[uiState.selectedMode];
+  }
+
+  function setActiveFilterConfig(cfg) {
+    uiState.filterByMode[uiState.selectedMode] = cfg;
+  }
 
   function isLoginPage() {
     return (
@@ -128,14 +240,35 @@
       .replace(/'/g, '&#39;');
   }
 
-  function readSelectOptionsFromPage(name) {
-    const sel = document.querySelector(`form.flt select[name="${name}"]`);
-    if (!sel) return FALLBACK_OPTIONS[name] || [];
-    const opts = Array.from(sel.options).map((o) => ({
-      value: o.value,
-      label: o.textContent.trim()
-    }));
-    return opts.length > 0 ? opts : FALLBACK_OPTIONS[name] || [];
+  function readSchemaFromCurrentPage() {
+    const flt = document.querySelector('form.flt');
+    if (!flt) return null;
+    const fields = [];
+    const controls = flt.querySelectorAll('select[name], input[name]');
+    for (const el of controls) {
+      const name = el.getAttribute('name');
+      if (!name || el.type === 'hidden') continue;
+      const labelEl = el.closest('label');
+      const labelText =
+        labelEl?.childNodes?.[0]?.textContent?.trim() ||
+        el.getAttribute('aria-label') ||
+        name;
+      if (el.tagName === 'SELECT') {
+        const options = Array.from(el.options).map((o) => ({
+          value: o.value,
+          label: o.textContent.trim()
+        }));
+        fields.push({ name, type: 'select', label: labelText, options });
+      } else {
+        fields.push({
+          name,
+          type: 'text',
+          label: labelText,
+          placeholder: el.getAttribute('placeholder') || ''
+        });
+      }
+    }
+    return fields.length > 0 ? fields : null;
   }
 
   function readMaxPagesFromPage() {
@@ -158,76 +291,60 @@
     return maxFound;
   }
 
-  function readFilterFromCurrentPage(fallbackFilter) {
+  function readFilterFromCurrentPage(mode, fallbackFilter) {
+    const schema = uiState.schemasByMode[mode] || DEFAULT_SCHEMAS[mode];
     const urlParams = new URLSearchParams(location.search);
     const hasUrlFilter =
-      urlParams.has('kab') ||
-      urlParams.has('kategori') ||
-      urlParams.has('cek') ||
-      urlParams.has('upah') ||
-      urlParams.has('nr') ||
-      urlParams.has('status') ||
-      urlParams.has('hal') ||
-      urlParams.has('kelompok') ||
-      urlParams.has('q');
+      urlParams.has('hal') || schema.some((field) => urlParams.has(field.name));
 
-    const base = { ...(fallbackFilter || uiState.filterConfig) };
-    if (isListPage()) {
+    const base = { ...(DEFAULT_FILTER_BY_MODE[mode] || {}), ...(fallbackFilter || {}) };
+    if (isListPage() && detectPageMode() === mode) {
       const flt = document.querySelector('form.flt');
-      const getSel = (n) => flt.querySelector(`[name="${n}"]`)?.value;
-      if (hasUrlFilter) {
-        base.kab = urlParams.get('kab') ?? getSel('kab') ?? '';
-        base.kategori = urlParams.get('kategori') ?? getSel('kategori') ?? '';
-        base.kelompok = urlParams.get('kelompok') ?? getSel('kelompok') ?? '';
-        base.cek = urlParams.get('cek') ?? getSel('cek') ?? '';
-        base.upah = urlParams.get('upah') ?? getSel('upah') ?? '';
-        base.nr = urlParams.get('nr') ?? getSel('nr') ?? '';
-        base.status = urlParams.get('status') ?? getSel('status') ?? '';
-        base.q = urlParams.get('q') ?? getSel('q') ?? '';
-        base.hal = urlParams.get('hal') ?? '1';
-      } else {
-        base.kab = getSel('kab') ?? base.kab;
-        base.kategori = getSel('kategori') ?? base.kategori;
-        base.kelompok = getSel('kelompok') ?? base.kelompok;
-        base.cek = getSel('cek') ?? base.cek;
-        base.upah = getSel('upah') ?? base.upah;
-        base.nr = getSel('nr') ?? base.nr;
-        base.status = getSel('status') ?? base.status;
-        base.q = getSel('q') ?? base.q;
+      for (const field of schema) {
+        const domVal = flt.querySelector(`[name="${field.name}"]`)?.value;
+        if (hasUrlFilter) {
+          base[field.name] = urlParams.get(field.name) ?? domVal ?? base[field.name] ?? '';
+        } else if (domVal !== undefined) {
+          base[field.name] = domVal;
+        }
+      }
+      base.hal = urlParams.get('hal') ?? '1';
+      uiState.maxPages = readMaxPagesFromPage();
+    } else if (hasUrlFilter && detectPageMode() === mode) {
+      for (const field of schema) {
+        if (urlParams.has(field.name)) {
+          base[field.name] = urlParams.get(field.name) ?? '';
+        }
+      }
+      if (urlParams.has('hal')) {
         base.hal = urlParams.get('hal') ?? '1';
       }
-      uiState.maxPages = readMaxPagesFromPage();
-    } else if (hasUrlFilter) {
-      ['kab', 'kategori', 'kelompok', 'cek', 'upah', 'nr', 'status', 'q', 'hal'].forEach((k) => {
-        if (urlParams.has(k)) base[k] = urlParams.get(k) ?? '';
-      });
     }
     return base;
   }
 
-  function buildFilterUrl(f) {
+  function buildFilterUrl(f, mode) {
+    const m = mode === 'tk' ? 'tk' : 'keuangan';
+    const schema = uiState.schemasByMode[m] || DEFAULT_SCHEMAS[m];
     const params = new URLSearchParams();
-    params.set('kab', f.kab ?? '');
-    params.set('kategori', f.kategori ?? '');
-    params.set('kelompok', f.kelompok ?? '');
-    params.set('cek', f.cek ?? '');
-    params.set('upah', f.upah ?? '');
-    params.set('nr', f.nr ?? '');
-    params.set('status', f.status ?? '');
-    params.set('q', f.q ?? '');
+    for (const field of schema) {
+      params.set(field.name, f[field.name] ?? '');
+    }
     const hal = String(f.hal ?? '1').trim();
     if (hal !== '') {
       params.set('hal', hal);
     }
-    return `${ORIGIN}/?${params.toString()}`;
+    const basePath = m === 'tk' ? '/tk' : '/';
+    return `${ORIGIN}${basePath}?${params.toString()}`;
   }
 
-  function filterDiffersFromCurrentUrl(f) {
+  function filterDiffersFromCurrentUrl(f, mode) {
     if (!isListPage()) return true;
+    if (detectPageMode() !== mode) return true;
+    const schema = uiState.schemasByMode[mode] || DEFAULT_SCHEMAS[mode];
     const cur = new URLSearchParams(location.search);
-    const keys = ['kab', 'kategori', 'kelompok', 'cek', 'upah', 'nr', 'status', 'q'];
-    for (const k of keys) {
-      if ((cur.get(k) ?? '') !== (f[k] ?? '')) {
+    for (const field of schema) {
+      if ((cur.get(field.name) ?? '') !== (f[field.name] ?? '')) {
         return true;
       }
     }
@@ -237,28 +354,40 @@
   }
 
   function scrapeListRows() {
+    const pageMode = detectPageMode();
+    const linkPattern = pageMode === 'tk' ? 'tbody a[href*="/tk/"]' : 'tbody a[href*="/usaha/"]';
     const table = Array.from(document.querySelectorAll('table')).find((t) =>
-      t.querySelector('tbody a[href*="/usaha/"]')
+      t.querySelector(linkPattern)
     );
-    if (!table) return { totalRows: 0, eligible: [] };
+    if (!table) return { mode: pageMode, totalRows: 0, eligible: [] };
 
     const headers = Array.from(table.querySelectorAll('thead th')).map((th) =>
       th.textContent.trim().toLowerCase()
     );
-    const idxOf = (matchers, fallback) => {
-      const i = headers.findIndex((h) => matchers.some((m) => h.includes(m)));
+    const idxOf = (matchers, fallback, exact = false) => {
+      const i = headers.findIndex((h) =>
+        matchers.some((m) => (exact ? h === m : h.includes(m)))
+      );
       return i >= 0 ? i : fallback;
     };
 
     const colId = idxOf(['id'], 0);
     const colKab = idxOf(['kab'], 1);
-    const colUsaha = idxOf(['usaha'], 2);
-    const colKbli = idxOf(['kbli'], 3);
-    const colKat = idxOf(['kat'], 4);
-    const colUsulan = idxOf(['usulan'], 5);
-    const colRasio = idxOf(['rasio'], 6);
-    const colUpah = idxOf(['upah'], 7);
-    const colKeputusan = idxOf(['keputusan'], 8);
+    const colKbli = idxOf(['kbli'], pageMode === 'tk' ? 4 : 3);
+    const colKat = idxOf(['kat'], pageMode === 'tk' ? 3 : 4);
+    const colUsulan =
+      pageMode === 'tk'
+        ? idxOf(['status'], 12, true)
+        : idxOf(['usulan'], 5);
+    const colRasio =
+      pageMode === 'tk'
+        ? idxOf(['usulan total'], 6)
+        : idxOf(['rasio'], 6);
+    const colUpah =
+      pageMode === 'tk'
+        ? idxOf(['upah/gaji', 'upah'], 11)
+        : idxOf(['upah'], 7);
+    const colKeputusan = idxOf(['keputusan'], pageMode === 'tk' ? 13 : 10);
 
     const rows = Array.from(table.querySelectorAll('tbody tr'));
     const eligible = [];
@@ -268,13 +397,18 @@
       if (tds.length < 5) continue;
 
       const linkEl =
-        tr.querySelector('a.row-link[href*="/usaha/"]') ||
-        tr.querySelector('a.id-txt[href*="/usaha/"]') ||
-        tr.querySelector('a[href*="/usaha/"]');
+        pageMode === 'tk'
+          ? tr.querySelector('a.row-link[href*="/tk/"]') ||
+            tr.querySelector('a.id-txt[href*="/tk/"]') ||
+            tr.querySelector('a[href*="/tk/"]')
+          : tr.querySelector('a.row-link[href*="/usaha/"]') ||
+            tr.querySelector('a.id-txt[href*="/usaha/"]') ||
+            tr.querySelector('a[href*="/usaha/"]');
       if (!linkEl) continue;
 
       const href = linkEl.href;
-      const idMatch = linkEl.getAttribute('href')?.match(/\/usaha\/([^/?#]+)/);
+      const idRegex = pageMode === 'tk' ? /\/tk\/([^/?#]+)/ : /\/usaha\/([^/?#]+)/;
+      const idMatch = linkEl.getAttribute('href')?.match(idRegex);
       const id = idMatch ? idMatch[1] : tds[colId]?.textContent?.trim() || '';
       const kab = tds[colKab]?.textContent?.trim() || '';
       const name =
@@ -283,18 +417,24 @@
       const kbli = tds[colKbli]?.textContent?.trim() || '';
       const kat = tds[colKat]?.textContent?.trim() || '';
       const cek = tds[colUsulan]?.textContent?.trim() || '';
-      const rasio = tds[colRasio]?.textContent?.trim() || '';
+      const rasioRaw = tds[colRasio]?.textContent?.trim() || '';
+      const rasio = pageMode === 'tk' ? `${rasioRaw} TK` : rasioRaw;
       const upah = tds[colUpah]?.textContent?.trim() || '';
       const status = tds[colKeputusan]?.textContent?.trim() || '';
 
       tr.dataset.aiUsahaId = id;
 
-      const isDalamRentang = cek.toLowerCase() === 'dalam rentang';
+      const cekLower = cek.toLowerCase();
+      const isReadyStatus =
+        pageMode === 'tk'
+          ? cekLower === 'usulan' || cekLower === 'ada usulan'
+          : cekLower === 'dalam rentang';
       const statusLower = status.toLowerCase();
       const isBelum = statusLower === 'belum' || statusLower === 'belum diputuskan';
 
-      if (isDalamRentang && isBelum) {
+      if (isReadyStatus && isBelum) {
         eligible.push({
+          mode: pageMode,
           id,
           name,
           url: href,
@@ -309,20 +449,23 @@
       }
     }
 
-    return { totalRows: rows.length, eligible };
+    return { mode: pageMode, totalRows: rows.length, eligible };
   }
 
   function decorateHostPageRows() {
     if (!isListPage()) return;
+    const pageMode = detectPageMode();
     const byId = new Map();
     for (const item of uiState.processedItems) {
-      if (!byId.has(String(item.id))) {
+      const recMode = item.mode || 'keuangan';
+      if (recMode === pageMode && !byId.has(String(item.id))) {
         byId.set(String(item.id), item);
       }
     }
 
+    const linkPattern = pageMode === 'tk' ? 'tbody a[href*="/tk/"]' : 'tbody a[href*="/usaha/"]';
     const listTable = Array.from(document.querySelectorAll('table')).find((t) =>
-      t.querySelector('tbody a[href*="/usaha/"]')
+      t.querySelector(linkPattern)
     );
     const headers = listTable
       ? Array.from(listTable.querySelectorAll('thead th')).map((th) => th.textContent.trim().toLowerCase())
@@ -342,7 +485,6 @@
         const tds = tr.querySelectorAll('td');
         const targetTd =
           (keputusanIdx >= 0 ? tds[keputusanIdx] : null) ||
-          tr.querySelector('td:nth-child(11)') ||
           tr.lastElementChild;
         if (!targetTd) continue;
         badge = document.createElement('div');
@@ -662,6 +804,38 @@
         font-size: 11.5px;
         color: #334155;
       }
+      .mode-switch {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .mode-btn {
+        background: #f8fafc;
+        color: #475569;
+        border: 1px solid #cbd5e1;
+        border-radius: 9px;
+        padding: 7px 8px;
+        font: 700 12px/1.2 "Segoe UI", system-ui, sans-serif;
+        cursor: pointer;
+        text-align: center;
+      }
+      .mode-btn:hover { background: #f1f5f9; }
+      .mode-btn.active {
+        background: #fce7f3;
+        color: #9d174d;
+        border-color: #d81b60;
+      }
+      .b-mode {
+        background: #e0f2fe;
+        color: #0369a1;
+        margin-right: 4px;
+      }
+      .b-mode-keu {
+        background: #fce7f3;
+        color: #9d174d;
+        margin-right: 4px;
+      }
       .opt-row {
         margin-top: 10px;
         display: flex;
@@ -865,57 +1039,19 @@
 
         <div class="tab-content">
           <div class="tab-pane active" id="pane-filter">
-            <div class="form-grid">
-              <div class="field">
-                <label>Kab/Kota (kab)</label>
-                <select id="fKab"></select>
-              </div>
-              <div class="field">
-                <label>Kategori (kategori)</label>
-                <select id="fKategori"></select>
-              </div>
-              <div class="field">
-                <label>Kelompok (kelompok)</label>
-                <select id="fKelompok"></select>
-              </div>
-              <div class="field">
-                <label>Usulan (cek) <span class="tag-lock">wajib: dalam rentang</span></label>
-                <select id="fCek"></select>
-              </div>
-              <div class="field">
-                <label>Kontrol Upah (upah)</label>
-                <select id="fUpah"></select>
-              </div>
-              <div class="field">
-                <label>Alasan NR (nr)</label>
-                <select id="fNr"></select>
-              </div>
-              <div class="field">
-                <label>Keputusan (status) <span class="tag-lock">wajib: belum</span></label>
-                <select id="fStatus"></select>
-              </div>
-              <div class="field">
-                <label>Cari nama / assignment (q)</label>
-                <input type="text" id="fQ" placeholder="mis. toko" />
-              </div>
-              <div class="field full">
-                <label>Halaman (hal)</label>
-                <div class="hal-row">
-                  <button class="btn btn-sec btn-sm" id="halPrevBtn" type="button">‹</button>
-                  <input type="number" id="fHal" min="1" value="1" />
-                  <button class="btn btn-sec btn-sm" id="halNextBtn" type="button">›</button>
-                  <span class="hal-max" id="halMaxLabel">/ 1</span>
-                </div>
-              </div>
+            <div class="mode-switch">
+              <button class="mode-btn active" type="button" data-mode="keuangan">7 Komponen Keuangan</button>
+              <button class="mode-btn" type="button" data-mode="tk">Tenaga Kerja</button>
             </div>
+            <div class="form-grid" id="dynamicFilterGrid"></div>
 
             <div class="filter-actions">
               <button class="btn btn-primary btn-sm" id="applyFilterBtn" style="flex:1">Terapkan Filter ke Halaman</button>
-              <button class="btn btn-sec btn-sm" id="presetWajibBtn" title="Set Usulan = dalam rentang & Keputusan = belum lalu buka">Filter Wajib</button>
+              <button class="btn btn-sec btn-sm" id="presetWajibBtn" title="Set filter wajib untuk autoproses lalu buka">Filter Wajib</button>
               <button class="btn btn-sec btn-sm" id="syncFromPageBtn">Ambil dari Halaman</button>
             </div>
 
-            <div class="note-box">
+            <div class="note-box" id="modeNoteBox">
               Aturan aman aktif: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Usulan = <b>dalam rentang</b> dan Keputusan = <b>belum</b>.
             </div>
 
@@ -972,35 +1108,113 @@
   }
 
   function renderFilters() {
-    const f = uiState.filterConfig;
-    populateSelect($('fKab'), readSelectOptionsFromPage('kab'), f.kab);
-    populateSelect($('fKategori'), readSelectOptionsFromPage('kategori'), f.kategori);
-    populateSelect($('fKelompok'), readSelectOptionsFromPage('kelompok'), f.kelompok);
-    populateSelect($('fCek'), readSelectOptionsFromPage('cek'), f.cek);
-    populateSelect($('fUpah'), readSelectOptionsFromPage('upah'), f.upah);
-    populateSelect($('fNr'), readSelectOptionsFromPage('nr'), f.nr ?? '');
-    populateSelect($('fStatus'), readSelectOptionsFromPage('status'), f.status);
-    $('fQ').value = f.q ?? '';
-    $('fHal').value = f.hal || '1';
-    $('fHal').max = String(Math.max(1, uiState.maxPages));
-    $('halMaxLabel').textContent = `/ ${Math.max(1, uiState.maxPages)}`;
+    const mode = uiState.selectedMode;
+    const schema = uiState.schemasByMode[mode] || DEFAULT_SCHEMAS[mode];
+    const f = getActiveFilterConfig();
+    const reqTags = REQUIRED_TAGS[mode] || {};
+
+    shadow.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === mode);
+    });
+
+    const grid = $('dynamicFilterGrid');
+    const fieldsHtml = schema
+      .map((field) => {
+        const tag = reqTags[field.name]
+          ? `<span class="tag-lock">${escapeHtml(reqTags[field.name])}</span>`
+          : '';
+        if (field.type === 'select') {
+          return `
+            <div class="field">
+              <label>${escapeHtml(field.label)} (${escapeHtml(field.name)}) ${tag}</label>
+              <select data-filter-name="${escapeHtml(field.name)}"></select>
+            </div>`;
+        }
+        return `
+          <div class="field">
+            <label>${escapeHtml(field.label)} (${escapeHtml(field.name)}) ${tag}</label>
+            <input type="text" data-filter-name="${escapeHtml(field.name)}" placeholder="${escapeHtml(field.placeholder || '')}" value="${escapeHtml(f[field.name] ?? '')}" />
+          </div>`;
+      })
+      .join('');
+
+    const halFieldHtml = `
+      <div class="field ${schema.length % 2 === 0 ? 'full' : ''}">
+        <label>Halaman (hal)</label>
+        <div class="hal-row">
+          <button class="btn btn-sec btn-sm" id="halPrevBtn" type="button">‹</button>
+          <input type="number" id="fHal" min="1" value="${escapeHtml(f.hal || '1')}" max="${escapeHtml(String(Math.max(1, uiState.maxPages)))}" />
+          <button class="btn btn-sec btn-sm" id="halNextBtn" type="button">›</button>
+          <span class="hal-max" id="halMaxLabel">/ ${escapeHtml(String(Math.max(1, uiState.maxPages)))}</span>
+        </div>
+      </div>`;
+
+    grid.innerHTML = fieldsHtml + halFieldHtml;
+
+    for (const field of schema) {
+      if (field.type === 'select') {
+        const sel = grid.querySelector(`select[data-filter-name="${field.name}"]`);
+        if (sel) {
+          populateSelect(sel, field.options || [], f[field.name] ?? '');
+          sel.addEventListener('change', onDynamicFilterChanged);
+        }
+      } else {
+        const inp = grid.querySelector(`input[data-filter-name="${field.name}"]`);
+        if (inp) {
+          inp.addEventListener('change', onDynamicFilterChanged);
+        }
+      }
+    }
+
+    $('fHal').addEventListener('change', onDynamicFilterChanged);
+    $('halPrevBtn').addEventListener('click', async () => {
+      const cur = Math.max(1, parseInt($('fHal').value || '1', 10) || 1);
+      $('fHal').value = String(Math.max(1, cur - 1));
+      await onDynamicFilterChanged();
+    });
+    $('halNextBtn').addEventListener('click', async () => {
+      const cur = Math.max(1, parseInt($('fHal').value || '1', 10) || 1);
+      const max = Math.max(1, uiState.maxPages);
+      $('fHal').value = String(Math.min(max, cur + 1));
+      await onDynamicFilterChanged();
+    });
+
+    if (mode === 'tk') {
+      $('modeNoteBox').innerHTML =
+        'Mode <b>Tenaga Kerja</b>: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Status = <b>usulan</b> dan Keputusan = <b>belum</b>.';
+    } else {
+      $('modeNoteBox').innerHTML =
+        'Mode <b>7 Komponen Keuangan</b>: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Usulan = <b>dalam rentang</b> dan Keputusan = <b>belum</b>.';
+    }
 
     $('optAutoContinue').checked = !!uiState.autoOptions.autoContinue;
     $('optDelayMs').value = String(uiState.autoOptions.delayMs ?? 500);
   }
 
+  async function onDynamicFilterChanged() {
+    const cfg = readFiltersFromInputs();
+    setActiveFilterConfig(cfg);
+    await chrome.runtime.sendMessage({
+      type: 'SAVE_FILTER_CONFIG',
+      mode: uiState.selectedMode,
+      filterConfig: cfg
+    });
+  }
+
   function readFiltersFromInputs() {
-    return {
-      kab: $('fKab').value,
-      kategori: $('fKategori').value,
-      kelompok: $('fKelompok').value,
-      cek: $('fCek').value,
-      upah: $('fUpah').value,
-      nr: $('fNr').value,
-      status: $('fStatus').value,
-      q: $('fQ').value.trim(),
-      hal: String(Math.max(1, parseInt($('fHal').value || '1', 10) || 1))
-    };
+    const mode = uiState.selectedMode;
+    const schema = uiState.schemasByMode[mode] || DEFAULT_SCHEMAS[mode];
+    const grid = $('dynamicFilterGrid');
+    const out = { ...(getActiveFilterConfig() || {}) };
+    for (const field of schema) {
+      const el = grid.querySelector(`[data-filter-name="${field.name}"]`);
+      if (el) {
+        out[field.name] = field.type === 'text' ? el.value.trim() : el.value;
+      }
+    }
+    const halEl = $('fHal');
+    out.hal = String(Math.max(1, parseInt((halEl ? halEl.value : out.hal) || '1', 10) || 1));
+    return out;
   }
 
   function renderSummary() {
@@ -1026,8 +1240,10 @@
     if (isLoginPage()) {
       $('pageEligibleInfo').textContent = 'Halaman Login terdeteksi';
     } else if (isListPage()) {
-      const { totalRows, eligible } = scrapeListRows();
-      $('pageEligibleInfo').innerHTML = `Hal ${escapeHtml(uiState.filterConfig.hal || '1')} · Memenuhi syarat: <b>${eligible.length}</b> / ${totalRows} usaha`;
+      const { mode, totalRows, eligible } = scrapeListRows();
+      const activeCfg = uiState.filterByMode[mode] || {};
+      const modeName = mode === 'tk' ? 'TK' : 'Keuangan';
+      $('pageEligibleInfo').innerHTML = `[${modeName}] Hal ${escapeHtml(activeCfg.hal || '1')} · Siap proses: <b>${eligible.length}</b> / ${totalRows} usaha`;
     } else {
       $('pageEligibleInfo').textContent = 'Buka halaman daftar usaha untuk memindai';
     }
@@ -1056,7 +1272,10 @@
     } else if (s.pausedForLogin) {
       $('currentStage').textContent = 'Menunggu login untuk melanjutkan antrean...';
     } else {
-      $('currentStage').textContent = 'Siap memproses usaha (cek: dalam rentang, status: belum).';
+      $('currentStage').textContent =
+        detectPageMode() === 'tk'
+          ? 'Siap memproses Tenaga Kerja (status: usulan, keputusan: belum).'
+          : 'Siap memproses 7 Komponen Keuangan (cek: dalam rentang, status: belum).';
     }
 
     $('startBtn').disabled = s.running || isLoginPage();
@@ -1090,15 +1309,23 @@
       .map((item, idx) => {
         const key = `${item.id}_${item.waktu}`;
         const isExpanded = uiState.expandedRowKey === key;
+        const isTk = item.mode === 'tk';
+        const modeBadge = isTk
+          ? '<span class="badge b-mode">TK</span>'
+          : '<span class="badge b-mode-keu">Keuangan</span>';
         const badgeCls =
           item.hasil === 'DITERIMA' ? 'b-ok' : item.hasil === 'DILEWATI' ? 'b-warn' : 'b-bad';
         const missingCols = (item.komponen || []).filter((k) => k.isMissing);
-        const missingSummary =
-          missingCols.length > 0
+        const summaryLine = isTk
+          ? (item.tkSummary ||
+              (item.komponen || []).map((c) => `${c.nama}: ${c.finalVal}`).join(', ') ||
+              'Tenaga kerja')
+          : missingCols.length > 0
             ? missingCols.map((m) => `${m.nama}: ${m.finalVal}`).join(', ')
             : 'Tidak ada missing / ringkas';
         const rasio = item.perbandingan?.rasioFinal || '-';
         const ntb = item.perbandingan?.ntbFinal || '-';
+        const subMetric = isTk ? `Upah ${ntb}` : `NTB ${ntb}`;
         const timeStr = item.waktu
           ? new Date(item.waktu).toLocaleTimeString('id-ID', { hour12: false })
           : '';
@@ -1116,11 +1343,19 @@
               </tr>`
             )
             .join('');
+          const metricsHtml = isTk
+            ? `<div style="margin-top:4px;"><b>Ringkasan TK:</b> ${escapeHtml(item.tkSummary || rasio)} · <b>Status:</b> ${escapeHtml(item.perbandingan?.statusRentang || 'usulan')}</div>`
+            : `<div style="margin-top:4px;">
+                <b>Output:</b> ${escapeHtml(item.perbandingan?.outputFinal || '-')} ·
+                <b>NTB:</b> ${escapeHtml(ntb)} ·
+                <b>Rasio:</b> ${escapeHtml(rasio)} (${escapeHtml(item.perbandingan?.statusRentang || '-')}) ·
+                <b>Kontrol Upah:</b> ${escapeHtml(item.perbandingan?.kontrolFinal || '-')}
+              </div>`;
           detailHtml = `
             <tr>
               <td colspan="5" style="padding:4px 6px 10px;">
                 <div class="detail-drawer">
-                  <h4>${escapeHtml(item.nama)} (ID ${escapeHtml(item.id)})</h4>
+                  <h4>${modeBadge}${escapeHtml(item.nama)} (ID ${escapeHtml(item.id)})</h4>
                   <div class="detail-meta">
                     ${item.kbli ? `<span class="chip-mini">KBLI ${escapeHtml(item.kbli)}</span>` : ''}
                     ${item.kategori ? `<span class="chip-mini">${escapeHtml(item.kategori)}</span>` : ''}
@@ -1130,12 +1365,7 @@
                   ${item.kegiatanUtama ? `<div><b>Kegiatan:</b> ${escapeHtml(item.kegiatanUtama)}</div>` : ''}
                   ${item.produkLayanan ? `<div><b>Produk:</b> ${escapeHtml(item.produkLayanan)}</div>` : ''}
                   ${item.usulanText ? `<div><b>Usulan:</b> ${escapeHtml(item.usulanText)}</div>` : ''}
-                  <div style="margin-top:4px;">
-                    <b>Output:</b> ${escapeHtml(item.perbandingan?.outputFinal || '-')} ·
-                    <b>NTB:</b> ${escapeHtml(ntb)} ·
-                    <b>Rasio:</b> ${escapeHtml(rasio)} (${escapeHtml(item.perbandingan?.statusRentang || '-')}) ·
-                    <b>Kontrol Upah:</b> ${escapeHtml(item.perbandingan?.kontrolFinal || '-')}
-                  </div>
+                  ${metricsHtml}
                   ${
                     compRows
                       ? `<table class="mini-comp">
@@ -1158,12 +1388,12 @@
               <div style="font-size:10px;color:#64748b;">${escapeHtml(timeStr)}</div>
             </td>
             <td>
-              <div style="font-weight:700;color:#0f172a;">${escapeHtml(item.nama)}</div>
-              <div style="font-size:10.5px;color:#64748b;">KBLI ${escapeHtml(item.kbli || '-')} · ${escapeHtml(missingSummary)}</div>
+              <div style="font-weight:700;color:#0f172a;">${modeBadge}${escapeHtml(item.nama)}</div>
+              <div style="font-size:10.5px;color:#64748b;">KBLI ${escapeHtml(item.kbli || '-')} · ${escapeHtml(summaryLine)}</div>
             </td>
             <td class="num">
               <div><b>${escapeHtml(rasio)}</b></div>
-              <div style="font-size:10.5px;color:#64748b;">NTB ${escapeHtml(ntb)}</div>
+              <div style="font-size:10.5px;color:#64748b;">${escapeHtml(subMetric)}</div>
             </td>
             <td><span class="badge ${badgeCls}">${escapeHtml(item.hasil)}</span></td>
           </tr>
@@ -1318,10 +1548,12 @@
       return;
     }
 
+    const chosenMode = uiState.selectedMode;
     const chosenFilters = readFiltersFromInputs();
-    uiState.filterConfig = chosenFilters;
+    setActiveFilterConfig(chosenFilters);
     await chrome.runtime.sendMessage({
       type: 'SAVE_FILTER_CONFIG',
+      mode: chosenMode,
       filterConfig: chosenFilters
     });
     await saveCurrentOptions();
@@ -1342,9 +1574,10 @@
       return;
     }
 
-    if (!isListPage() || filterDiffersFromCurrentUrl(chosenFilters)) {
+    if (!isListPage() || filterDiffersFromCurrentUrl(chosenFilters, chosenMode)) {
       await chrome.runtime.sendMessage({
         type: 'NAVIGATE_LIST',
+        mode: chosenMode,
         filterConfig: chosenFilters,
         autoStartAfterNav: true
       });
@@ -1353,7 +1586,15 @@
 
     const { eligible } = scrapeListRows();
     if (eligible.length === 0) {
-      if (chosenFilters.cek !== 'dalam rentang' || chosenFilters.status !== 'belum') {
+      if (chosenMode === 'tk') {
+        if (chosenFilters.status !== 'usulan' || chosenFilters.putus !== 'belum') {
+          $('currentStage').textContent =
+            `Halaman memakai filter Status="${chosenFilters.status || 'Semua'}" / Keputusan="${chosenFilters.putus || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
+        } else {
+          $('currentStage').textContent =
+            'Tidak ada usaha Tenaga Kerja dengan status "usulan" dan keputusan "belum" pada halaman ini.';
+        }
+      } else if (chosenFilters.cek !== 'dalam rentang' || chosenFilters.status !== 'belum') {
         $('currentStage').textContent =
           `Halaman memakai filter Usulan="${chosenFilters.cek || 'Semua'}" / Status="${chosenFilters.status || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
       } else {
@@ -1429,7 +1670,7 @@
         await chrome.runtime.sendMessage({ type: 'RESUME_AFTER_LOGIN' });
         renderAll();
       } else if (isLoginPage()) {
-        location.href = buildFilterUrl(uiState.filterConfig);
+        location.href = buildFilterUrl(getActiveFilterConfig(), uiState.selectedMode);
       } else {
         location.reload();
       }
@@ -1445,6 +1686,7 @@
   function exportCsv() {
     if (uiState.processedItems.length === 0) return;
     const headers = [
+      'Mode',
       'ID',
       'Nama Usaha',
       'Kab/Kota',
@@ -1456,10 +1698,11 @@
       'Kegiatan Utama',
       'Produk/Layanan',
       'Output Final',
-      'NTB Final',
-      'Rasio NTB Final',
-      'Status Rentang',
-      'Kontrol Upah',
+      'NTB / Upah',
+      'Rasio / Total TK',
+      'Status',
+      'Kontrol',
+      'Ringkasan TK',
       'Hasil',
       'Pesan',
       'Waktu',
@@ -1468,6 +1711,7 @@
     const escCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
     const rows = uiState.processedItems.map((it) =>
       [
+        it.mode === 'tk' ? 'Tenaga Kerja' : '7 Komponen Keuangan',
         it.id,
         it.nama,
         it.kab,
@@ -1483,6 +1727,7 @@
         it.perbandingan?.rasioFinal || '',
         it.perbandingan?.statusRentang || '',
         it.perbandingan?.kontrolFinal || '',
+        it.tkSummary || '',
         it.hasil,
         it.pesan,
         it.waktu,
@@ -1586,56 +1831,60 @@
       }
     });
 
-    // Filter interactions
-    const onFilterChanged = async () => {
-      uiState.filterConfig = readFiltersFromInputs();
-      await chrome.runtime.sendMessage({
-        type: 'SAVE_FILTER_CONFIG',
-        filterConfig: uiState.filterConfig
+    shadow.querySelectorAll('.mode-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        uiState.selectedMode = btn.dataset.mode === 'tk' ? 'tk' : 'keuangan';
+        renderFilters();
       });
-    };
-    ['fKab', 'fKategori', 'fKelompok', 'fCek', 'fUpah', 'fNr', 'fStatus', 'fQ', 'fHal'].forEach((id) => {
-      $(id).addEventListener('change', onFilterChanged);
-    });
-
-    $('halPrevBtn').addEventListener('click', async () => {
-      const cur = Math.max(1, parseInt($('fHal').value || '1', 10) || 1);
-      $('fHal').value = String(Math.max(1, cur - 1));
-      await onFilterChanged();
-    });
-
-    $('halNextBtn').addEventListener('click', async () => {
-      const cur = Math.max(1, parseInt($('fHal').value || '1', 10) || 1);
-      const max = Math.max(1, uiState.maxPages);
-      $('fHal').value = String(Math.min(max, cur + 1));
-      await onFilterChanged();
     });
 
     $('applyFilterBtn').addEventListener('click', async () => {
+      const mode = uiState.selectedMode;
       const f = readFiltersFromInputs();
-      uiState.filterConfig = f;
-      await chrome.runtime.sendMessage({ type: 'SAVE_FILTER_CONFIG', filterConfig: f });
-      await chrome.runtime.sendMessage({ type: 'NAVIGATE_LIST', filterConfig: f });
+      setActiveFilterConfig(f);
+      await chrome.runtime.sendMessage({ type: 'SAVE_FILTER_CONFIG', mode, filterConfig: f });
+      await chrome.runtime.sendMessage({ type: 'NAVIGATE_LIST', mode, filterConfig: f });
     });
 
     $('presetWajibBtn').addEventListener('click', async () => {
+      const mode = uiState.selectedMode;
       const f = readFiltersFromInputs();
-      f.cek = 'dalam rentang';
-      f.status = 'belum';
+      if (mode === 'tk') {
+        f.status = 'usulan';
+        f.putus = 'belum';
+      } else {
+        f.cek = 'dalam rentang';
+        f.status = 'belum';
+      }
       f.hal = '1';
-      uiState.filterConfig = f;
+      setActiveFilterConfig(f);
       renderFilters();
-      await chrome.runtime.sendMessage({ type: 'SAVE_FILTER_CONFIG', filterConfig: f });
-      await chrome.runtime.sendMessage({ type: 'NAVIGATE_LIST', filterConfig: f });
+      await chrome.runtime.sendMessage({ type: 'SAVE_FILTER_CONFIG', mode, filterConfig: f });
+      await chrome.runtime.sendMessage({ type: 'NAVIGATE_LIST', mode, filterConfig: f });
     });
 
     $('syncFromPageBtn').addEventListener('click', async () => {
-      uiState.filterConfig = readFilterFromCurrentPage(uiState.filterConfig);
-      renderFilters();
-      await chrome.runtime.sendMessage({
-        type: 'SAVE_FILTER_CONFIG',
-        filterConfig: uiState.filterConfig
-      });
+      if (isListPage()) {
+        const pageMode = detectPageMode();
+        uiState.selectedMode = pageMode;
+        const liveSchema = readSchemaFromCurrentPage();
+        if (liveSchema) {
+          uiState.schemasByMode[pageMode] = liveSchema;
+          await chrome.runtime.sendMessage({
+            type: 'SAVE_SCHEMA',
+            mode: pageMode,
+            schema: liveSchema
+          });
+        }
+        const cfg = readFilterFromCurrentPage(pageMode, getActiveFilterConfig());
+        setActiveFilterConfig(cfg);
+        renderFilters();
+        await chrome.runtime.sendMessage({
+          type: 'SAVE_FILTER_CONFIG',
+          mode: pageMode,
+          filterConfig: cfg
+        });
+      }
     });
 
     $('optAutoContinue').addEventListener('change', saveCurrentOptions);
@@ -1714,6 +1963,7 @@
 
   async function init() {
     wireEvents();
+    const pageMode = detectPageMode();
     const res = await chrome.runtime.sendMessage({ type: 'GET_INIT_DATA' });
     if (res?.ok) {
       uiState.batchState = res.state || uiState.batchState;
@@ -1721,9 +1971,47 @@
       uiState.autoOptions = res.autoOptions || uiState.autoOptions;
       uiState.visible = res.popupState?.visible !== false;
       uiState.minimized = !!res.popupState?.minimized;
-      uiState.filterConfig = readFilterFromCurrentPage(res.filterConfig);
+      if (res.schemasByMode) {
+        if (Array.isArray(res.schemasByMode.keuangan)) {
+          uiState.schemasByMode.keuangan = res.schemasByMode.keuangan;
+        }
+        if (Array.isArray(res.schemasByMode.tk)) {
+          uiState.schemasByMode.tk = res.schemasByMode.tk;
+        }
+      }
+      if (res.filterByMode) {
+        uiState.filterByMode.keuangan = {
+          ...DEFAULT_FILTER_BY_MODE.keuangan,
+          ...(res.filterByMode.keuangan || {})
+        };
+        uiState.filterByMode.tk = {
+          ...DEFAULT_FILTER_BY_MODE.tk,
+          ...(res.filterByMode.tk || {})
+        };
+      }
+      uiState.selectedMode = isListPage() || location.pathname.startsWith('/tk') || location.pathname.startsWith('/usaha')
+        ? pageMode
+        : res.activeMode === 'tk'
+          ? 'tk'
+          : 'keuangan';
     } else {
-      uiState.filterConfig = readFilterFromCurrentPage(uiState.filterConfig);
+      uiState.selectedMode = pageMode;
+    }
+
+    if (isListPage()) {
+      const liveSchema = readSchemaFromCurrentPage();
+      if (liveSchema) {
+        uiState.schemasByMode[pageMode] = liveSchema;
+        await chrome.runtime.sendMessage({
+          type: 'SAVE_SCHEMA',
+          mode: pageMode,
+          schema: liveSchema
+        });
+      }
+      uiState.filterByMode[pageMode] = readFilterFromCurrentPage(
+        pageMode,
+        uiState.filterByMode[pageMode]
+      );
     }
 
     renderFilters();
@@ -1735,17 +2023,20 @@
       if (eligible.length > 0) {
         setTimeout(() => startBatchProcessing(true), 600);
       } else {
-        // If current page became empty (because status=belum items got accepted) and hal > 1, fallback to hal=1
-        const curHal = parseInt(uiState.filterConfig.hal || '1', 10) || 1;
+        const curCfg = getActiveFilterConfig();
+        const curHal = parseInt(curCfg.hal || '1', 10) || 1;
         if (curHal > 1) {
-          uiState.filterConfig.hal = '1';
+          curCfg.hal = '1';
+          setActiveFilterConfig(curCfg);
           await chrome.runtime.sendMessage({
             type: 'SAVE_FILTER_CONFIG',
-            filterConfig: uiState.filterConfig
+            mode: uiState.selectedMode,
+            filterConfig: curCfg
           });
           await chrome.runtime.sendMessage({
             type: 'NAVIGATE_LIST',
-            filterConfig: uiState.filterConfig,
+            mode: uiState.selectedMode,
+            filterConfig: curCfg,
             autoStartAfterNav: true
           });
         }

@@ -1,19 +1,32 @@
 const ORIGIN = 'https://kalkulator-imputasi.32apps.id';
-const DEFAULT_FILTER = {
-  kab: '3273',
-  kategori: 'G',
-  kelompok: '',
-  cek: 'dalam rentang',
-  upah: 'lolos',
-  nr: '',
-  status: 'belum',
-  q: '',
-  hal: '1'
+const DEFAULT_FILTER_BY_MODE = {
+  keuangan: {
+    kab: '3273',
+    kategori: 'G',
+    kelompok: '',
+    cek: 'dalam rentang',
+    upah: 'lolos',
+    nr: '',
+    status: 'belum',
+    q: '',
+    hal: '1'
+  },
+  tk: {
+    kab: '3273',
+    kategori: '',
+    upah: '',
+    status: 'usulan',
+    putus: 'belum',
+    q: '',
+    hal: '1'
+  }
 };
 
 const STORAGE_KEYS = {
   PROCESSED: 'processedItems',
-  FILTER: 'filterConfig',
+  FILTER_BY_MODE: 'filterByMode',
+  SCHEMAS_BY_MODE: 'schemasByMode',
+  ACTIVE_MODE: 'activeMode',
   OPTIONS: 'autoOptions',
   POPUP: 'popupState'
 };
@@ -55,23 +68,20 @@ function addLog(text, level = 'info') {
   }
 }
 
-function buildFilterUrl(filter) {
-  const f = { ...DEFAULT_FILTER, ...(filter || {}) };
+function buildFilterUrl(filter, mode = 'keuangan') {
+  const m = mode === 'tk' ? 'tk' : 'keuangan';
+  const defaults = DEFAULT_FILTER_BY_MODE[m];
+  const f = { ...defaults, ...(filter || {}) };
   const params = new URLSearchParams();
-  params.set('kab', f.kab ?? '');
-  params.set('kategori', f.kategori ?? '');
-  params.set('kelompok', f.kelompok ?? '');
-  params.set('cek', f.cek ?? '');
-  params.set('upah', f.upah ?? '');
-  params.set('nr', f.nr ?? '');
-  params.set('status', f.status ?? '');
-  params.set('q', f.q ?? '');
-  if (f.hal && String(f.hal).trim() !== '' && String(f.hal).trim() !== '1') {
+  Object.keys(f).forEach((key) => {
+    if (key === 'hal' || key === 'mode') return;
+    params.set(key, f[key] ?? '');
+  });
+  if (f.hal && String(f.hal).trim() !== '') {
     params.set('hal', String(f.hal).trim());
-  } else if (f.hal && String(f.hal).trim() === '1') {
-    params.set('hal', '1');
   }
-  return `${ORIGIN}/?${params.toString()}`;
+  const basePath = m === 'tk' ? '/tk' : '/';
+  return `${ORIGIN}${basePath}?${params.toString()}`;
 }
 
 function getPublicState() {
@@ -138,9 +148,12 @@ async function injectIntoTab(tabId) {
 }
 
 chrome.runtime.onInstalled.addListener(async () => {
-  const existing = await chrome.storage.local.get([STORAGE_KEYS.FILTER, STORAGE_KEYS.OPTIONS]);
-  if (!existing[STORAGE_KEYS.FILTER]) {
-    await chrome.storage.local.set({ [STORAGE_KEYS.FILTER]: DEFAULT_FILTER });
+  const existing = await chrome.storage.local.get([
+    STORAGE_KEYS.FILTER_BY_MODE,
+    STORAGE_KEYS.OPTIONS
+  ]);
+  if (!existing[STORAGE_KEYS.FILTER_BY_MODE]) {
+    await chrome.storage.local.set({ [STORAGE_KEYS.FILTER_BY_MODE]: DEFAULT_FILTER_BY_MODE });
   }
   if (!existing[STORAGE_KEYS.OPTIONS]) {
     await chrome.storage.local.set({
@@ -159,8 +172,13 @@ chrome.action.onClicked.addListener(async (tab) => {
     chrome.tabs.sendMessage(tab.id, { type: 'TOGGLE_POPUP' }).catch(() => {});
     return;
   }
-  const stored = await chrome.storage.local.get(STORAGE_KEYS.FILTER);
-  const url = buildFilterUrl(stored[STORAGE_KEYS.FILTER] || DEFAULT_FILTER);
+  const stored = await chrome.storage.local.get([
+    STORAGE_KEYS.FILTER_BY_MODE,
+    STORAGE_KEYS.ACTIVE_MODE
+  ]);
+  const mode = stored[STORAGE_KEYS.ACTIVE_MODE] === 'tk' ? 'tk' : 'keuangan';
+  const filters = stored[STORAGE_KEYS.FILTER_BY_MODE] || DEFAULT_FILTER_BY_MODE;
+  const url = buildFilterUrl(filters[mode] || DEFAULT_FILTER_BY_MODE[mode], mode);
   const existingTabs = await chrome.tabs.query({ url: `${ORIGIN}/*` });
   if (existingTabs.length > 0) {
     const target = existingTabs[0];
@@ -352,7 +370,7 @@ function pageInspectAndWaitForButton() {
       ) {
         return true;
       }
-      const simpanForm = document.querySelector('form[action^="/simpan/"]');
+      const simpanForm = document.querySelector('form[action^="/simpan/"], form[action^="/tk/simpan/"]');
       if (simpanForm && simpanForm.querySelector('img')) {
         return true;
       }
@@ -386,7 +404,8 @@ function pageInspectAndWaitForButton() {
       return;
     }
 
-    const form = document.querySelector('form[action^="/simpan/"]');
+    const form = document.querySelector('form[action^="/simpan/"], form[action^="/tk/simpan/"]');
+    const isTk = !!form && (form.getAttribute('action') || '').startsWith('/tk/simpan/');
     const btnTerima = form ? form.querySelector('button[name="aksi"][value="terima"]') : null;
     const h2 = document.querySelector('h2')?.textContent?.trim() || '';
 
@@ -426,7 +445,81 @@ function pageInspectAndWaitForButton() {
           return;
         }
 
-        // Re-verify cek status == dalam rentang
+        if (isTk) {
+          const hiddenStatus = form.querySelector('input[name="status"]')?.value?.trim()?.toLowerCase() || '';
+          const jmlText = document.getElementById('jml')?.textContent?.trim() || '';
+          if (hiddenStatus && hiddenStatus !== 'usulan' && hiddenStatus !== 'ada usulan') {
+            resolve({
+              skip: true,
+              reason: `Status usulan TK bukan "usulan" (terdeteksi: "${hiddenStatus}").`
+            });
+            return;
+          }
+          if (jmlText && /belum sama/i.test(jmlText)) {
+            resolve({
+              skip: true,
+              reason: `Total TK belum cocok (${jmlText}).`
+            });
+            return;
+          }
+
+          const idMatch = location.pathname.match(/\/tk\/([^/?#]+)/);
+          const actionAttr = form.getAttribute('action') || '';
+          const id = idMatch ? idMatch[1] : actionAttr.replace('/tk/simpan/', '');
+
+          const chips = Array.from(document.querySelectorAll('.chips .chip')).map((el) =>
+            el.textContent.trim()
+          );
+          const kbliChip = chips.find((c) => /^KBLI\s+/i.test(c)) || '';
+          const katChip = chips.find((c) => /^Kategori\s+/i.test(c)) || '';
+          const skalaChip = chips.find((c) => /^Skala omzet/i.test(c)) || '';
+          const upahChip = chips.find((c) => /^Upah\/gaji/i.test(c)) || '';
+
+          const callouts = Array.from(document.querySelectorAll('.callout')).map((c) =>
+            c.innerText.replace(/\s+/g, ' ').trim()
+          );
+
+          const komponen = Array.from(form.querySelectorAll('table tbody tr')).map((tr) => {
+            const tds = tr.querySelectorAll('td');
+            const label = tds[0]?.textContent?.trim() || '';
+            const asli = tds[1]?.textContent?.trim() || '';
+            const usulan = tds[2]?.textContent?.trim() || '';
+            const finalVal = tds[3]?.querySelector('input')?.value?.trim() || '';
+            return { nama: label, isMissing: false, asli, usulan, finalVal };
+          });
+
+          const totalMatch = jmlText.match(/total\s+jenis\s+kelamin\s+(\d+)/i);
+          const totalTk = totalMatch ? totalMatch[1] : '-';
+
+          setTimeout(() => {
+            resolve({
+              ready: true,
+              details: {
+                mode: 'tk',
+                id,
+                nama: h2,
+                url: location.href,
+                kbli: kbliChip.replace(/^KBLI\s*/i, ''),
+                kategori: katChip,
+                skalaOmzet: skalaChip,
+                tenagaKerja: totalTk,
+                kegiatanUtama: callouts[0] || '',
+                usulanText: callouts[1] || '',
+                tkSummary: jmlText || `${totalTk} TK`,
+                komponen,
+                perbandingan: {
+                  rasioFinal: `${totalTk} TK`,
+                  ntbFinal: upahChip.replace(/^Upah\/gaji setahun\s*/i, '') || '-',
+                  statusRentang: hiddenStatus || 'usulan',
+                  kontrolFinal: /cocok/i.test(jmlText) ? 'cocok' : jmlText || '-'
+                }
+              }
+            });
+          }, 500);
+          return;
+        }
+
+        // Mode: keuangan — Re-verify cek status == dalam rentang
         const stEl = document.getElementById('st');
         const stText = stEl ? stEl.textContent.trim() : '';
         const hiddenCek = form.querySelector('input[name="cek"]')?.value?.trim() || '';
@@ -503,6 +596,7 @@ function pageInspectAndWaitForButton() {
           resolve({
             ready: true,
             details: {
+              mode: 'keuangan',
               id,
               nama: h2,
               url: location.href,
@@ -564,7 +658,9 @@ function pageInspectAndWaitForButton() {
 }
 
 function pageClickTerimaUsulan() {
-  const btn = document.querySelector('form[action^="/simpan/"] button[name="aksi"][value="terima"]');
+  const btn = document.querySelector(
+    'form[action^="/simpan/"] button[name="aksi"][value="terima"], form[action^="/tk/simpan/"] button[name="aksi"][value="terima"]'
+  );
   if (!btn) {
     return { ok: false, error: 'Tombol "Terima usulan" tidak ditemukan saat klik.' };
   }
@@ -575,7 +671,7 @@ function pageClickTerimaUsulan() {
   return { ok: true };
 }
 
-async function pageVerifyAfterSubmit(expectedId) {
+async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan') {
   const detectCaptcha = () => {
     if (
       document.querySelector(
@@ -591,7 +687,7 @@ async function pageVerifyAfterSubmit(expectedId) {
     ) {
       return true;
     }
-    const simpanForm = document.querySelector('form[action^="/simpan/"]');
+    const simpanForm = document.querySelector('form[action^="/simpan/"], form[action^="/tk/simpan/"]');
     if (simpanForm && simpanForm.querySelector('img')) {
       return true;
     }
@@ -654,7 +750,8 @@ async function pageVerifyAfterSubmit(expectedId) {
   // Double-check directly on the server whether this business still has the Terima button
   if (expectedId) {
     try {
-      const checkRes = await fetch(`/usaha/${encodeURIComponent(expectedId)}`, {
+      const checkBase = mode === 'tk' ? '/tk/' : '/usaha/';
+      const checkRes = await fetch(`${checkBase}${encodeURIComponent(expectedId)}`, {
         credentials: 'include'
       });
       if (checkRes.url.includes('/login')) {
@@ -689,7 +786,7 @@ async function pageVerifyAfterSubmit(expectedId) {
   }
 
   const stillHasTerimaBtn = !!document.querySelector(
-    'form[action^="/simpan/"] button[name="aksi"][value="terima"]'
+    'form[action^="/simpan/"] button[name="aksi"][value="terima"], form[action^="/tk/simpan/"] button[name="aksi"][value="terima"]'
   );
   if (stillHasTerimaBtn) {
     return {
@@ -839,7 +936,7 @@ async function processSingleBusiness(item) {
 
     const verifyExec = await chrome.scripting.executeScript({
       target: { tabId: bgTab.id },
-      args: [item.id],
+      args: [item.id, item.mode || 'keuangan'],
       func: pageVerifyAfterSubmit
     });
     const verifyResult = verifyExec?.[0]?.result;
@@ -885,7 +982,9 @@ async function processSingleBusiness(item) {
 }
 
 async function recordBusinessOutcome(item, result) {
+  const mode = result.details?.mode || item.mode || 'keuangan';
   const record = {
+    mode,
     id: item.id,
     nama: result.details?.nama || item.name,
     url: item.url,
@@ -900,6 +999,7 @@ async function recordBusinessOutcome(item, result) {
     produkLayanan: result.details?.produkLayanan || '',
     yangDitemukan: result.details?.yangDitemukan || '',
     usulanText: result.details?.usulanText || '',
+    tkSummary: result.details?.tkSummary || '',
     komponen: result.details?.komponen || [],
     perbandingan: result.details?.perbandingan || {
       rasioFinal: item.rasio || '-',
@@ -935,7 +1035,12 @@ async function runQueueLoop() {
     const item = runner.queue[0];
 
     // Enforce strict filter check on queued item metadata too
-    const cekOk = (item.cek || '').trim().toLowerCase() === 'dalam rentang';
+    const itemMode = item.mode === 'tk' ? 'tk' : 'keuangan';
+    const cekLower = (item.cek || '').trim().toLowerCase();
+    const cekOk =
+      itemMode === 'tk'
+        ? cekLower === 'usulan' || cekLower === 'ada usulan'
+        : cekLower === 'dalam rentang';
     const statusLower = (item.status || '').trim().toLowerCase();
     const statusOk = statusLower === 'belum' || statusLower === 'belum diputuskan';
     if (!cekOk || !statusOk) {
@@ -1047,7 +1152,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       case 'GET_INIT_DATA': {
         const stored = await chrome.storage.local.get([
           STORAGE_KEYS.PROCESSED,
-          STORAGE_KEYS.FILTER,
+          STORAGE_KEYS.FILTER_BY_MODE,
+          STORAGE_KEYS.SCHEMAS_BY_MODE,
+          STORAGE_KEYS.ACTIVE_MODE,
           STORAGE_KEYS.OPTIONS,
           STORAGE_KEYS.POPUP
         ]);
@@ -1064,7 +1171,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           processedItems: Array.isArray(stored[STORAGE_KEYS.PROCESSED])
             ? stored[STORAGE_KEYS.PROCESSED]
             : [],
-          filterConfig: stored[STORAGE_KEYS.FILTER] || DEFAULT_FILTER,
+          filterByMode: stored[STORAGE_KEYS.FILTER_BY_MODE] || DEFAULT_FILTER_BY_MODE,
+          schemasByMode: stored[STORAGE_KEYS.SCHEMAS_BY_MODE] || null,
+          activeMode: stored[STORAGE_KEYS.ACTIVE_MODE] || 'keuangan',
           autoOptions: stored[STORAGE_KEYS.OPTIONS] || { autoContinue: false, delayMs: 500 },
           popupState: stored[STORAGE_KEYS.POPUP] || { visible: true, minimized: false }
         });
@@ -1072,7 +1181,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'SAVE_FILTER_CONFIG': {
-        await chrome.storage.local.set({ [STORAGE_KEYS.FILTER]: msg.filterConfig });
+        const mode = msg.mode === 'tk' ? 'tk' : 'keuangan';
+        const stored = await chrome.storage.local.get(STORAGE_KEYS.FILTER_BY_MODE);
+        const byMode = stored[STORAGE_KEYS.FILTER_BY_MODE] || { ...DEFAULT_FILTER_BY_MODE };
+        byMode[mode] = msg.filterConfig;
+        await chrome.storage.local.set({
+          [STORAGE_KEYS.FILTER_BY_MODE]: byMode,
+          [STORAGE_KEYS.ACTIVE_MODE]: mode
+        });
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'SAVE_SCHEMA': {
+        const mode = msg.mode === 'tk' ? 'tk' : 'keuangan';
+        const stored = await chrome.storage.local.get(STORAGE_KEYS.SCHEMAS_BY_MODE);
+        const byMode = stored[STORAGE_KEYS.SCHEMAS_BY_MODE] || {};
+        byMode[mode] = msg.schema;
+        await chrome.storage.local.set({ [STORAGE_KEYS.SCHEMAS_BY_MODE]: byMode });
         sendResponse({ ok: true });
         break;
       }
@@ -1132,7 +1258,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!msg.keepLogs) {
           runner.logs = [];
         }
-        addLog(`Memulai autoproses ${items.length} usaha (cek: dalam rentang, status: belum)...`);
+        const modeLabel = items[0]?.mode === 'tk' ? 'Tenaga Kerja (usulan & belum)' : '7 Komponen Keuangan (dalam rentang & belum)';
+        addLog(`Memulai autoproses ${items.length} usaha [${modeLabel}]...`);
         sendResponse({ ok: true });
         runQueueLoop();
         break;
@@ -1205,7 +1332,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       case 'NAVIGATE_LIST': {
-        const targetUrl = buildFilterUrl(msg.filterConfig);
+        const mode = msg.mode === 'tk' ? 'tk' : 'keuangan';
+        const targetUrl = buildFilterUrl(msg.filterConfig, mode);
         const tabId = sender?.tab?.id;
         if (tabId) {
           if (msg.autoStartAfterNav) {
@@ -1249,7 +1377,7 @@ async function tryResumeAfterCaptcha(fromAutoTrigger = false) {
         if (tabInfo) {
           const checkExec = await chrome.scripting.executeScript({
             target: { tabId: captchaTabId },
-            args: [captchaItem.id],
+            args: [captchaItem.id, captchaItem.mode || 'keuangan'],
             func: pageVerifyAfterSubmit
           });
           const checkRes = checkExec?.[0]?.result;
