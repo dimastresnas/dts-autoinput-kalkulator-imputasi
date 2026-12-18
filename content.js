@@ -52,6 +52,12 @@
       { value: 'langgar', label: 'Upah ≥ NTB (tidak lolos)' },
       { value: 'lolos', label: 'Upah < NTB (lolos)' }
     ],
+    nr: [
+      { value: '', label: 'Semua' },
+      { value: 'ada', label: 'Ada alasan NR' },
+      { value: '1', label: 'Tidak dapat ditemui' },
+      { value: '2', label: 'Menolak' }
+    ],
     status: [
       { value: '', label: 'Semua' },
       { value: 'belum', label: 'Belum diputuskan' },
@@ -86,6 +92,7 @@
       kelompok: '',
       cek: 'dalam rentang',
       upah: 'lolos',
+      nr: '',
       status: 'belum',
       q: '',
       hal: '1'
@@ -158,6 +165,7 @@
       urlParams.has('kategori') ||
       urlParams.has('cek') ||
       urlParams.has('upah') ||
+      urlParams.has('nr') ||
       urlParams.has('status') ||
       urlParams.has('hal') ||
       urlParams.has('kelompok') ||
@@ -173,6 +181,7 @@
         base.kelompok = urlParams.get('kelompok') ?? getSel('kelompok') ?? '';
         base.cek = urlParams.get('cek') ?? getSel('cek') ?? '';
         base.upah = urlParams.get('upah') ?? getSel('upah') ?? '';
+        base.nr = urlParams.get('nr') ?? getSel('nr') ?? '';
         base.status = urlParams.get('status') ?? getSel('status') ?? '';
         base.q = urlParams.get('q') ?? getSel('q') ?? '';
         base.hal = urlParams.get('hal') ?? '1';
@@ -182,13 +191,14 @@
         base.kelompok = getSel('kelompok') ?? base.kelompok;
         base.cek = getSel('cek') ?? base.cek;
         base.upah = getSel('upah') ?? base.upah;
+        base.nr = getSel('nr') ?? base.nr;
         base.status = getSel('status') ?? base.status;
         base.q = getSel('q') ?? base.q;
         base.hal = urlParams.get('hal') ?? '1';
       }
       uiState.maxPages = readMaxPagesFromPage();
     } else if (hasUrlFilter) {
-      ['kab', 'kategori', 'kelompok', 'cek', 'upah', 'status', 'q', 'hal'].forEach((k) => {
+      ['kab', 'kategori', 'kelompok', 'cek', 'upah', 'nr', 'status', 'q', 'hal'].forEach((k) => {
         if (urlParams.has(k)) base[k] = urlParams.get(k) ?? '';
       });
     }
@@ -202,6 +212,7 @@
     params.set('kelompok', f.kelompok ?? '');
     params.set('cek', f.cek ?? '');
     params.set('upah', f.upah ?? '');
+    params.set('nr', f.nr ?? '');
     params.set('status', f.status ?? '');
     params.set('q', f.q ?? '');
     const hal = String(f.hal ?? '1').trim();
@@ -214,7 +225,7 @@
   function filterDiffersFromCurrentUrl(f) {
     if (!isListPage()) return true;
     const cur = new URLSearchParams(location.search);
-    const keys = ['kab', 'kategori', 'kelompok', 'cek', 'upah', 'status', 'q'];
+    const keys = ['kab', 'kategori', 'kelompok', 'cek', 'upah', 'nr', 'status', 'q'];
     for (const k of keys) {
       if ((cur.get(k) ?? '') !== (f[k] ?? '')) {
         return true;
@@ -279,7 +290,8 @@
       tr.dataset.aiUsahaId = id;
 
       const isDalamRentang = cek.toLowerCase() === 'dalam rentang';
-      const isBelum = status.toLowerCase() === 'belum';
+      const statusLower = status.toLowerCase();
+      const isBelum = statusLower === 'belum' || statusLower === 'belum diputuskan';
 
       if (isDalamRentang && isBelum) {
         eligible.push({
@@ -309,6 +321,14 @@
       }
     }
 
+    const listTable = Array.from(document.querySelectorAll('table')).find((t) =>
+      t.querySelector('tbody a[href*="/usaha/"]')
+    );
+    const headers = listTable
+      ? Array.from(listTable.querySelectorAll('thead th')).map((th) => th.textContent.trim().toLowerCase())
+      : [];
+    const keputusanIdx = headers.findIndex((h) => h.includes('keputusan'));
+
     const rows = document.querySelectorAll('table tbody tr[data-ai-usaha-id]');
     for (const tr of rows) {
       const id = tr.dataset.aiUsahaId;
@@ -319,7 +339,11 @@
         continue;
       }
       if (!badge) {
-        const targetTd = tr.querySelector('td:nth-child(9)') || tr.lastElementChild;
+        const tds = tr.querySelectorAll('td');
+        const targetTd =
+          (keputusanIdx >= 0 ? tds[keputusanIdx] : null) ||
+          tr.querySelector('td:nth-child(11)') ||
+          tr.lastElementChild;
         if (!targetTd) continue;
         badge = document.createElement('div');
         badge.className = 'ai-row-badge';
@@ -802,6 +826,18 @@
           </div>
         </div>
 
+        <div class="login-box" id="captchaBox">
+          <div class="login-title">🛡️ CAPTCHA Terdeteksi (Isi Manual)</div>
+          <div class="login-hint" id="captchaHint">
+            Server menampilkan CAPTCHA. Silakan isi CAPTCHA langsung di tab usaha yang dibuka, kirim/simpan, lalu klik <b>Lanjutkan Setelah CAPTCHA</b>.
+          </div>
+          <div class="login-err" id="captchaErr"></div>
+          <div class="controls-row">
+            <button class="btn btn-sec" id="focusCaptchaBtn" type="button">Buka Tab CAPTCHA</button>
+            <button class="btn btn-primary" id="resumeCaptchaBtn" type="button">▶ Lanjutkan Setelah CAPTCHA</button>
+          </div>
+        </div>
+
         <div class="summary-bar">
           <div class="stats-row">
             <span id="pageEligibleInfo">Memindai halaman...</span>
@@ -851,6 +887,10 @@
                 <select id="fUpah"></select>
               </div>
               <div class="field">
+                <label>Alasan NR (nr)</label>
+                <select id="fNr"></select>
+              </div>
+              <div class="field">
                 <label>Keputusan (status) <span class="tag-lock">wajib: belum</span></label>
                 <select id="fStatus"></select>
               </div>
@@ -858,7 +898,7 @@
                 <label>Cari nama / assignment (q)</label>
                 <input type="text" id="fQ" placeholder="mis. toko" />
               </div>
-              <div class="field">
+              <div class="field full">
                 <label>Halaman (hal)</label>
                 <div class="hal-row">
                   <button class="btn btn-sec btn-sm" id="halPrevBtn" type="button">‹</button>
@@ -871,6 +911,7 @@
 
             <div class="filter-actions">
               <button class="btn btn-primary btn-sm" id="applyFilterBtn" style="flex:1">Terapkan Filter ke Halaman</button>
+              <button class="btn btn-sec btn-sm" id="presetWajibBtn" title="Set Usulan = dalam rentang & Keputusan = belum lalu buka">Filter Wajib</button>
               <button class="btn btn-sec btn-sm" id="syncFromPageBtn">Ambil dari Halaman</button>
             </div>
 
@@ -937,6 +978,7 @@
     populateSelect($('fKelompok'), readSelectOptionsFromPage('kelompok'), f.kelompok);
     populateSelect($('fCek'), readSelectOptionsFromPage('cek'), f.cek);
     populateSelect($('fUpah'), readSelectOptionsFromPage('upah'), f.upah);
+    populateSelect($('fNr'), readSelectOptionsFromPage('nr'), f.nr ?? '');
     populateSelect($('fStatus'), readSelectOptionsFromPage('status'), f.status);
     $('fQ').value = f.q ?? '';
     $('fHal').value = f.hal || '1';
@@ -954,6 +996,7 @@
       kelompok: $('fKelompok').value,
       cek: $('fCek').value,
       upah: $('fUpah').value,
+      nr: $('fNr').value,
       status: $('fStatus').value,
       q: $('fQ').value.trim(),
       hal: String(Math.max(1, parseInt($('fHal').value || '1', 10) || 1))
@@ -963,7 +1006,10 @@
   function renderSummary() {
     const s = uiState.batchState;
     const pill = $('statusPill');
-    if (s.pausedForLogin) {
+    if (s.pausedForCaptcha) {
+      pill.textContent = 'CAPTCHA';
+      pill.className = 'status-pill warn';
+    } else if (s.pausedForLogin) {
       pill.textContent = 'Perlu Login';
       pill.className = 'status-pill warn';
     } else if (s.running) {
@@ -1005,6 +1051,8 @@
       $('currentStage').textContent = `[${s.currentItem.id}] ${s.currentItem.name} — ${s.currentItem.stage}`;
     } else if (s.running) {
       $('currentStage').textContent = 'Memproses antrean...';
+    } else if (s.pausedForCaptcha) {
+      $('currentStage').textContent = 'Menunggu pengisian CAPTCHA manual di tab usaha...';
     } else if (s.pausedForLogin) {
       $('currentStage').textContent = 'Menunggu login untuk melanjutkan antrean...';
     } else {
@@ -1012,8 +1060,8 @@
     }
 
     $('startBtn').disabled = s.running || isLoginPage();
-    $('startBtn').textContent = s.pausedForLogin ? '▶ Lanjutkan' : '▶ Mulai Autoproses';
-    $('stopBtn').disabled = !s.running && !s.pausedForLogin;
+    $('startBtn').textContent = s.pausedForCaptcha || s.pausedForLogin ? '▶ Lanjutkan' : '▶ Mulai Autoproses';
+    $('stopBtn').disabled = !s.running && !s.pausedForLogin && !s.pausedForCaptcha;
   }
 
   function renderTable() {
@@ -1185,6 +1233,13 @@
     } else {
       $('loginHint').innerHTML = `Masukkan kredensial Anda. Secara default password = username (contoh: <b>dimastresnas</b>).`;
     }
+
+    const captchaActive = !!uiState.batchState.pausedForCaptcha;
+    $('captchaBox').classList.toggle('active', captchaActive);
+    if (captchaActive && uiState.batchState.captchaItem) {
+      const ci = uiState.batchState.captchaItem;
+      $('captchaHint').innerHTML = `Server menampilkan CAPTCHA pada <b>[${escapeHtml(ci.id)}] ${escapeHtml(ci.name)}</b>. Isi CAPTCHA secara manual di tab tersebut dan kirim, lalu klik <b>Lanjutkan Setelah CAPTCHA</b>.`;
+    }
   }
 
   function renderAll() {
@@ -1271,6 +1326,17 @@
     });
     await saveCurrentOptions();
 
+    if (uiState.batchState.pausedForCaptcha) {
+      const res = await chrome.runtime.sendMessage({ type: 'RESUME_AFTER_CAPTCHA' });
+      if (!res?.ok && res?.error) {
+        $('captchaErr').textContent = res.error;
+        $('captchaErr').classList.add('show');
+      } else {
+        $('captchaErr').classList.remove('show');
+      }
+      return;
+    }
+
     if (uiState.batchState.pausedForLogin) {
       await chrome.runtime.sendMessage({ type: 'RESUME_AFTER_LOGIN' });
       return;
@@ -1287,8 +1353,13 @@
 
     const { eligible } = scrapeListRows();
     if (eligible.length === 0) {
-      $('currentStage').textContent =
-        'Tidak ada usaha dengan cek "dalam rentang" dan status "belum" pada halaman ini.';
+      if (chosenFilters.cek !== 'dalam rentang' || chosenFilters.status !== 'belum') {
+        $('currentStage').textContent =
+          `Halaman memakai filter Usulan="${chosenFilters.cek || 'Semua'}" / Status="${chosenFilters.status || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
+      } else {
+        $('currentStage').textContent =
+          'Tidak ada usaha dengan cek "dalam rentang" dan status "belum" pada halaman ini.';
+      }
       return;
     }
 
@@ -1502,6 +1573,19 @@
 
     $('doLoginBtn').addEventListener('click', handleLoginSubmit);
 
+    $('focusCaptchaBtn').addEventListener('click', async () => {
+      await chrome.runtime.sendMessage({ type: 'FOCUS_CAPTCHA_TAB' });
+    });
+
+    $('resumeCaptchaBtn').addEventListener('click', async () => {
+      $('captchaErr').classList.remove('show');
+      const res = await chrome.runtime.sendMessage({ type: 'RESUME_AFTER_CAPTCHA' });
+      if (!res?.ok && res?.error) {
+        $('captchaErr').textContent = res.error;
+        $('captchaErr').classList.add('show');
+      }
+    });
+
     // Filter interactions
     const onFilterChanged = async () => {
       uiState.filterConfig = readFiltersFromInputs();
@@ -1510,7 +1594,7 @@
         filterConfig: uiState.filterConfig
       });
     };
-    ['fKab', 'fKategori', 'fKelompok', 'fCek', 'fUpah', 'fStatus', 'fQ', 'fHal'].forEach((id) => {
+    ['fKab', 'fKategori', 'fKelompok', 'fCek', 'fUpah', 'fNr', 'fStatus', 'fQ', 'fHal'].forEach((id) => {
       $(id).addEventListener('change', onFilterChanged);
     });
 
@@ -1530,6 +1614,17 @@
     $('applyFilterBtn').addEventListener('click', async () => {
       const f = readFiltersFromInputs();
       uiState.filterConfig = f;
+      await chrome.runtime.sendMessage({ type: 'SAVE_FILTER_CONFIG', filterConfig: f });
+      await chrome.runtime.sendMessage({ type: 'NAVIGATE_LIST', filterConfig: f });
+    });
+
+    $('presetWajibBtn').addEventListener('click', async () => {
+      const f = readFiltersFromInputs();
+      f.cek = 'dalam rentang';
+      f.status = 'belum';
+      f.hal = '1';
+      uiState.filterConfig = f;
+      renderFilters();
       await chrome.runtime.sendMessage({ type: 'SAVE_FILTER_CONFIG', filterConfig: f });
       await chrome.runtime.sendMessage({ type: 'NAVIGATE_LIST', filterConfig: f });
     });
@@ -1600,6 +1695,12 @@
         uiState.loginReason = msg.reason || '';
         uiState.visible = true;
         uiState.minimized = false;
+        renderAll();
+        break;
+      case 'REQUIRE_CAPTCHA':
+        uiState.visible = true;
+        uiState.minimized = false;
+        $('captchaErr').classList.remove('show');
         renderAll();
         break;
       case 'AUTO_CONTINUE_NEXT': {

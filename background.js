@@ -5,6 +5,7 @@ const DEFAULT_FILTER = {
   kelompok: '',
   cek: 'dalam rentang',
   upah: 'lolos',
+  nr: '',
   status: 'belum',
   q: '',
   hal: '1'
@@ -21,6 +22,10 @@ const runner = {
   running: false,
   stopRequested: false,
   pausedForLogin: false,
+  pausedForCaptcha: false,
+  captchaTabId: null,
+  captchaItem: null,
+  captchaDetails: null,
   listTabId: null,
   listUrl: '',
   activeBgTabId: null,
@@ -58,6 +63,7 @@ function buildFilterUrl(filter) {
   params.set('kelompok', f.kelompok ?? '');
   params.set('cek', f.cek ?? '');
   params.set('upah', f.upah ?? '');
+  params.set('nr', f.nr ?? '');
   params.set('status', f.status ?? '');
   params.set('q', f.q ?? '');
   if (f.hal && String(f.hal).trim() !== '' && String(f.hal).trim() !== '1') {
@@ -73,6 +79,9 @@ function getPublicState() {
     running: runner.running,
     stopRequested: runner.stopRequested,
     pausedForLogin: runner.pausedForLogin,
+    pausedForCaptcha: runner.pausedForCaptcha,
+    captchaTabId: runner.captchaTabId,
+    captchaItem: runner.captchaItem,
     listTabId: runner.listTabId,
     listUrl: runner.listUrl,
     total: runner.total,
@@ -198,7 +207,12 @@ function waitForTabComplete(tabId, actionFn, timeoutMs = 30000, requireLoadingTr
       if (changeInfo.status === 'loading') {
         sawLoading = true;
       }
-      if (changeInfo.status === 'complete' && sawLoading) {
+      if (
+        changeInfo.status === 'complete' &&
+        sawLoading &&
+        tab?.url &&
+        !tab.url.startsWith('about:')
+      ) {
         finish(null, tab);
       }
     };
@@ -209,7 +223,12 @@ function waitForTabComplete(tabId, actionFn, timeoutMs = 30000, requireLoadingTr
     timer = setTimeout(async () => {
       try {
         const current = await chrome.tabs.get(tabId);
-        if (current && current.status === 'complete') {
+        if (
+          current &&
+          current.status === 'complete' &&
+          current.url &&
+          !current.url.startsWith('about:')
+        ) {
           finish(null, current);
           return;
         }
@@ -225,13 +244,82 @@ function waitForTabComplete(tabId, actionFn, timeoutMs = 30000, requireLoadingTr
         if (!requireLoadingTransition && !settled) {
           try {
             const current = await chrome.tabs.get(tabId);
-            if (current && current.status === 'complete') {
+            if (
+              current &&
+              current.status === 'complete' &&
+              current.url &&
+              !current.url.startsWith('about:')
+            ) {
               finish(null, current);
             }
           } catch {
             // ignore
           }
         }
+      })
+      .catch((err) => finish(err));
+  });
+}
+
+function clickSubmitAndWaitNavigation(tabId, clickActionFn, navTimeoutMs = 35000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let sawLoading = false;
+    let startTimer = null;
+    let navTimer = null;
+
+    const cleanup = () => {
+      chrome.tabs.onUpdated.removeListener(onUpdated);
+      chrome.tabs.onRemoved.removeListener(onRemoved);
+      if (startTimer) clearTimeout(startTimer);
+      if (navTimer) clearTimeout(navTimer);
+    };
+
+    const finish = (err, res) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (err) reject(err);
+      else resolve(res);
+    };
+
+    const onRemoved = (removedId) => {
+      if (removedId === tabId) {
+        finish(new Error('Tab background ditutup sebelum submit selesai.'));
+      }
+    };
+
+    const onUpdated = (updatedId, changeInfo, tab) => {
+      if (updatedId !== tabId) return;
+      if (changeInfo.status === 'loading') {
+        sawLoading = true;
+        if (startTimer) {
+          clearTimeout(startTimer);
+          startTimer = null;
+        }
+      }
+      if (changeInfo.status === 'complete' && sawLoading) {
+        finish(null, { navigated: true, tab });
+      }
+    };
+
+    chrome.tabs.onUpdated.addListener(onUpdated);
+    chrome.tabs.onRemoved.addListener(onRemoved);
+
+    navTimer = setTimeout(() => {
+      finish(new Error('Timeout menunggu server merespons setelah klik Terima usulan.'));
+    }, navTimeoutMs);
+
+    Promise.resolve()
+      .then(() => clickActionFn())
+      .then(() => {
+        // Give the browser up to 5s to start navigation after form submit click.
+        // If no navigation starts (e.g. blocked by required CAPTCHA input or validation), return early to inspect DOM.
+        startTimer = setTimeout(() => {
+          if (!sawLoading && !settled) {
+            finish(null, { navigated: false });
+          }
+        }, 5000);
       })
       .catch((err) => finish(err));
   });
@@ -249,12 +337,52 @@ async function safeRemoveTab(tabId) {
 // Injected into background detail tab to verify, wait for countdown, and extract details
 function pageInspectAndWaitForButton() {
   return new Promise((resolve) => {
+    const detectCaptcha = () => {
+      if (
+        document.querySelector(
+          'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile, #cf-challenge-running'
+        )
+      ) {
+        return true;
+      }
+      if (
+        document.querySelector(
+          'input[name*="captcha" i], input[id*="captcha" i], input[placeholder*="captcha" i], img[src*="captcha" i], img[id*="captcha" i], img[alt*="captcha" i], input[name*="verif" i], input[name*="kode" i], img[src*="verif" i]'
+        )
+      ) {
+        return true;
+      }
+      const simpanForm = document.querySelector('form[action^="/simpan/"]');
+      if (simpanForm && simpanForm.querySelector('img')) {
+        return true;
+      }
+      const txt = (document.body?.innerText || '').toLowerCase();
+      const hasFormInputOrImg = !!document.querySelector('form img, form input[type="text"], form input:not([type])');
+      if (
+        (/verifikasi\s*:/.test(txt) && hasFormInputOrImg) ||
+        /ketik\s+\d+\s+angka/.test(txt) ||
+        /angka\s+pada\s+gambar/.test(txt) ||
+        /kode\s+(keamanan|verifikasi)/.test(txt) ||
+        (txt.includes('captcha') && !!document.querySelector('form input, form img')) ||
+        txt.includes('verify you are human') ||
+        txt.includes('checking your browser')
+      ) {
+        return true;
+      }
+      return false;
+    };
+
     const isLogin =
       location.pathname === '/login' ||
       (!!document.querySelector('form input[name="username"]') &&
         !!document.querySelector('form input[name="password"]'));
     if (isLogin) {
       resolve({ needsLogin: true });
+      return;
+    }
+
+    if (detectCaptcha()) {
+      resolve({ needsCaptcha: true });
       return;
     }
 
@@ -273,22 +401,31 @@ function pageInspectAndWaitForButton() {
 
     const waitUntilReady = () => {
       const startedAt = Date.now();
-      const maxWaitMs = 22000;
+      const maxWaitMs = 25000;
+      let readySettled = false;
 
       const checkReady = () => {
         const tungguEl = document.getElementById('tunggu');
         const waitText = tungguEl ? tungguEl.textContent.trim() : '';
         const isDisabled = !!btnTerima.disabled;
 
-        // If page's load listener hasn't disabled the button yet within first 350ms, wait a tiny bit
+        // Wait at least 600ms initially so load listener timer has time to attach
         const elapsed = Date.now() - startedAt;
-        if (!isDisabled && waitText === '' && elapsed >= 450) {
+        if (!isDisabled && waitText === '' && elapsed >= 600) {
           return true;
         }
         return false;
       };
 
       const collectAndResolve = () => {
+        if (readySettled) return;
+        readySettled = true;
+
+        if (detectCaptcha()) {
+          resolve({ needsCaptcha: true });
+          return;
+        }
+
         // Re-verify cek status == dalam rentang
         const stEl = document.getElementById('st');
         const stText = stEl ? stEl.textContent.trim() : '';
@@ -361,27 +498,30 @@ function pageInspectAndWaitForButton() {
           rentangKategori: rentangKategoriEl?.querySelector('b')?.textContent?.trim() || '-'
         };
 
-        resolve({
-          ready: true,
-          details: {
-            id,
-            nama: h2,
-            url: location.href,
-            kbli: kbliChip.replace(/^KBLI\s*/i, ''),
-            kategori: katChip,
-            tahunOperasi: tahunChip.replace(/^Tahun operasi\s*/i, ''),
-            tenagaKerja: tkChip.replace(/^Tenaga kerja\s*/i, ''),
-            kelasTk: kelasTkChip,
-            skalaOmzet: skalaChip,
-            sumber: sumberChip.replace(/^Sumber\s*/i, ''),
-            kegiatanUtama,
-            produkLayanan,
-            yangDitemukan,
-            usulanText,
-            komponen,
-            perbandingan
-          }
-        });
+        // Extra 500ms safety margin after countdown completes before clicking submit
+        setTimeout(() => {
+          resolve({
+            ready: true,
+            details: {
+              id,
+              nama: h2,
+              url: location.href,
+              kbli: kbliChip.replace(/^KBLI\s*/i, ''),
+              kategori: katChip,
+              tahunOperasi: tahunChip.replace(/^Tahun operasi\s*/i, ''),
+              tenagaKerja: tkChip.replace(/^Tenaga kerja\s*/i, ''),
+              kelasTk: kelasTkChip,
+              skalaOmzet: skalaChip,
+              sumber: sumberChip.replace(/^Sumber\s*/i, ''),
+              kegiatanUtama,
+              produkLayanan,
+              yangDitemukan,
+              usulanText,
+              komponen,
+              perbandingan
+            }
+          });
+        }, 500);
       };
 
       if (checkReady()) {
@@ -435,7 +575,46 @@ function pageClickTerimaUsulan() {
   return { ok: true };
 }
 
-function pageVerifyAfterSubmit() {
+async function pageVerifyAfterSubmit(expectedId) {
+  const detectCaptcha = () => {
+    if (
+      document.querySelector(
+        'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], .g-recaptcha, .h-captcha, .cf-turnstile, #cf-challenge-running'
+      )
+    ) {
+      return true;
+    }
+    if (
+      document.querySelector(
+        'input[name*="captcha" i], input[id*="captcha" i], input[placeholder*="captcha" i], img[src*="captcha" i], img[id*="captcha" i], img[alt*="captcha" i], input[name*="verif" i], input[name*="kode" i], img[src*="verif" i]'
+      )
+    ) {
+      return true;
+    }
+    const simpanForm = document.querySelector('form[action^="/simpan/"]');
+    if (simpanForm && simpanForm.querySelector('img')) {
+      return true;
+    }
+    const txt = (document.body?.innerText || '').toLowerCase();
+    const hasFormInputOrImg = !!document.querySelector('form img, form input[type="text"], form input:not([type])');
+    if (
+      (/verifikasi\s*:/.test(txt) && hasFormInputOrImg) ||
+      /ketik\s+\d+\s+angka/.test(txt) ||
+      /angka\s+pada\s+gambar/.test(txt) ||
+      /kode\s+(keamanan|verifikasi)/.test(txt) ||
+      (txt.includes('captcha') && !!document.querySelector('form input, form img')) ||
+      txt.includes('verify you are human') ||
+      txt.includes('checking your browser')
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  if (detectCaptcha()) {
+    return { needsCaptcha: true };
+  }
+
   const isLogin =
     location.pathname === '/login' ||
     (!!document.querySelector('form input[name="username"]') &&
@@ -443,25 +622,85 @@ function pageVerifyAfterSubmit() {
   if (isLogin) {
     return { needsLogin: true };
   }
+
+  if (!document.querySelector('header.hero')) {
+    return {
+      ok: false,
+      error: 'Halaman respons server tidak valid (kemungkinan error server / gangguan koneksi).'
+    };
+  }
+
   const flashErr = document.querySelector('.flash.error');
   if (flashErr) {
-    return { ok: false, error: flashErr.textContent.trim() };
+    const errText = flashErr.textContent.trim();
+    if (/captcha|verifikasi|angka|gambar|kode\s+salah/i.test(errText)) {
+      return { needsCaptcha: true, error: errText };
+    }
+    return { ok: false, error: errText };
   }
-  const flashOk = document.querySelector('.flash.success, .flash.warn, .flash');
-  const flashText = flashOk ? flashOk.textContent.trim() : '';
-  const stillHasTerimaBtn = !!document.querySelector(
-    'form[action^="/simpan/"] button[name="aksi"][value="terima"]'
-  );
-  if (!stillHasTerimaBtn || !!document.querySelector('.flash.success')) {
+
+  const flashSuccess = document.querySelector('.flash.success');
+  if (flashSuccess) {
     return {
       ok: true,
-      flash: flashText || 'Usulan diterima dan berhasil disimpan.',
+      flash: flashSuccess.textContent.trim(),
       finalUrl: location.href
     };
   }
+
+  const flashOther = document.querySelector('.flash.warn, .flash');
+  const flashText = flashOther ? flashOther.textContent.trim() : '';
+
+  // Double-check directly on the server whether this business still has the Terima button
+  if (expectedId) {
+    try {
+      const checkRes = await fetch(`/usaha/${encodeURIComponent(expectedId)}`, {
+        credentials: 'include'
+      });
+      if (checkRes.url.includes('/login')) {
+        return { needsLogin: true };
+      }
+      const checkHtml = await checkRes.text();
+      if (
+        (/captcha/i.test(checkHtml) &&
+          (/<input[^>]*captcha/i.test(checkHtml) || /<img[^>]*captcha/i.test(checkHtml))) ||
+        /ketik\s+\d+\s+angka|angka\s+pada\s+gambar|verifikasi\s*:/i.test(checkHtml)
+      ) {
+        return { needsCaptcha: true };
+      }
+      const stillHasBtnOnServer =
+        checkHtml.includes("value='terima'") || checkHtml.includes('value="terima"');
+      if (stillHasBtnOnServer) {
+        return {
+          ok: false,
+          error:
+            flashText ||
+            'Data belum tersimpan di server (tombol Terima usulan masih aktif saat dicek ulang).'
+        };
+      }
+      return {
+        ok: true,
+        flash: flashText || 'Terverifikasi tersimpan di server.',
+        finalUrl: location.href
+      };
+    } catch {
+      // fallback to DOM check if fetch fails
+    }
+  }
+
+  const stillHasTerimaBtn = !!document.querySelector(
+    'form[action^="/simpan/"] button[name="aksi"][value="terima"]'
+  );
+  if (stillHasTerimaBtn) {
+    return {
+      ok: false,
+      error: flashText || 'Halaman tidak berpindah dan tombol Terima usulan masih aktif.'
+    };
+  }
+
   return {
     ok: false,
-    error: flashText || 'Halaman tidak mengonfirmasi penyimpanan usulan.'
+    error: flashText || 'Tidak ditemukan konfirmasi sukses penyimpanan dari server.'
   };
 }
 
@@ -503,6 +742,7 @@ async function performAutoRelogin(creds) {
 
 async function processSingleBusiness(item) {
   let bgTabId = null;
+  let keepTabOpenForUser = false;
   try {
     runner.currentItem = { id: item.id, name: item.name, stage: 'Membuka tab background...' };
     addLog(`[${item.id}] Membuka ${item.name} di background...`);
@@ -515,7 +755,7 @@ async function processSingleBusiness(item) {
     const bgTab = await waitForTabComplete(
       bgTabId,
       () => Promise.resolve(),
-      30000,
+      35000,
       false
     );
 
@@ -551,6 +791,11 @@ async function processSingleBusiness(item) {
     if (inspectResult.needsLogin) {
       return { needsLogin: true };
     }
+    if (inspectResult.needsCaptcha) {
+      keepTabOpenForUser = true;
+      await chrome.tabs.update(bgTab.id, { active: true }).catch(() => {});
+      return { needsCaptcha: true, captchaTabId: bgTab.id };
+    }
     if (inspectResult.skip) {
       return { status: 'DILEWATI', reason: inspectResult.reason };
     }
@@ -563,13 +808,13 @@ async function processSingleBusiness(item) {
     runner.currentItem = {
       id: item.id,
       name: item.name,
-      stage: 'Mengklik "Terima usulan" & menunggu simpan...'
+      stage: 'Mengklik "Terima usulan" & menunggu simpan ke server...'
     };
     addLog(`[${item.id}] Klik "Terima usulan"...`);
     await broadcastState();
 
     let clickError = null;
-    await waitForTabComplete(
+    const navRes = await clickSubmitAndWaitNavigation(
       bgTab.id,
       async () => {
         const clickExec = await chrome.scripting.executeScript({
@@ -582,16 +827,19 @@ async function processSingleBusiness(item) {
           throw new Error(clickError);
         }
       },
-      30000,
-      true
+      35000
     );
 
     if (clickError) {
       return { status: 'GAGAL', error: clickError, details };
     }
 
+    // Give the post-submit page a moment to settle before verifying & closing
+    await sleep(400);
+
     const verifyExec = await chrome.scripting.executeScript({
       target: { tabId: bgTab.id },
+      args: [item.id],
       func: pageVerifyAfterSubmit
     });
     const verifyResult = verifyExec?.[0]?.result;
@@ -601,6 +849,21 @@ async function processSingleBusiness(item) {
     }
     if (verifyResult.needsLogin) {
       return { needsLogin: true };
+    }
+    if (verifyResult.needsCaptcha || !navRes?.navigated) {
+      // Check if non-navigation was caused by CAPTCHA or validation on the page
+      if (verifyResult.needsCaptcha) {
+        keepTabOpenForUser = true;
+        await chrome.tabs.update(bgTab.id, { active: true }).catch(() => {});
+        return { needsCaptcha: true, captchaTabId: bgTab.id, details };
+      }
+      if (!navRes?.navigated) {
+        return {
+          status: 'GAGAL',
+          error: verifyResult.error || 'Klik Terima usulan tidak memicu pengiriman ke server.',
+          details
+        };
+      }
     }
     if (!verifyResult.ok) {
       return { status: 'GAGAL', error: verifyResult.error, details };
@@ -614,16 +877,58 @@ async function processSingleBusiness(item) {
   } catch (err) {
     return { status: 'GAGAL', error: err?.message || String(err) };
   } finally {
-    if (bgTabId) {
+    if (bgTabId && !keepTabOpenForUser) {
       await safeRemoveTab(bgTabId);
     }
     runner.activeBgTabId = null;
   }
 }
 
+async function recordBusinessOutcome(item, result) {
+  const record = {
+    id: item.id,
+    nama: result.details?.nama || item.name,
+    url: item.url,
+    kab: item.kab || '',
+    kbli: result.details?.kbli || item.kbli || '',
+    kategori: result.details?.kategori || item.kat || '',
+    tahunOperasi: result.details?.tahunOperasi || '',
+    tenagaKerja: result.details?.tenagaKerja || '',
+    kelasTk: result.details?.kelasTk || '',
+    skalaOmzet: result.details?.skalaOmzet || '',
+    kegiatanUtama: result.details?.kegiatanUtama || '',
+    produkLayanan: result.details?.produkLayanan || '',
+    yangDitemukan: result.details?.yangDitemukan || '',
+    usulanText: result.details?.usulanText || '',
+    komponen: result.details?.komponen || [],
+    perbandingan: result.details?.perbandingan || {
+      rasioFinal: item.rasio || '-',
+      statusRentang: item.cek || '-',
+      kontrolFinal: item.upah || '-'
+    },
+    hasil: result.status,
+    pesan: result.flash || result.reason || result.error || '',
+    waktu: new Date().toISOString()
+  };
+
+  if (result.status === 'DITERIMA') {
+    runner.successCount += 1;
+    addLog(`[${item.id}] ${record.nama} -> SELESAI (${record.pesan})`, 'success');
+  } else if (result.status === 'DILEWATI') {
+    runner.skippedCount += 1;
+    addLog(`[${item.id}] ${record.nama} -> DILEWATI: ${record.pesan}`, 'warn');
+  } else {
+    runner.errorCount += 1;
+    addLog(`[${item.id}] ${record.nama} -> GAGAL: ${record.pesan}`, 'error');
+  }
+
+  await appendProcessedItem(record);
+}
+
 async function runQueueLoop() {
   runner.running = true;
   runner.pausedForLogin = false;
+  runner.pausedForCaptcha = false;
   await broadcastState();
 
   while (runner.queue.length > 0 && !runner.stopRequested) {
@@ -631,7 +936,8 @@ async function runQueueLoop() {
 
     // Enforce strict filter check on queued item metadata too
     const cekOk = (item.cek || '').trim().toLowerCase() === 'dalam rentang';
-    const statusOk = (item.status || '').trim().toLowerCase() === 'belum';
+    const statusLower = (item.status || '').trim().toLowerCase();
+    const statusOk = statusLower === 'belum' || statusLower === 'belum diputuskan';
     if (!cekOk || !statusOk) {
       runner.queue.shift();
       runner.done += 1;
@@ -666,6 +972,30 @@ async function runQueueLoop() {
       return;
     }
 
+    if (result.needsCaptcha) {
+      runner.running = false;
+      runner.pausedForCaptcha = true;
+      runner.captchaTabId = result.captchaTabId;
+      runner.captchaItem = item;
+      runner.captchaDetails = result.details || null;
+      runner.currentItem = {
+        id: item.id,
+        name: item.name,
+        stage: 'CAPTCHA terdeteksi — silakan selesaikan di tab yang dibuka.'
+      };
+      addLog(
+        `[${item.id}] CAPTCHA terdeteksi! Silakan isi & kirim langsung di tab tersebut, lalu klik "Lanjutkan" di popup.`,
+        'warn'
+      );
+      await broadcastState();
+      await broadcastToOriginTabs({
+        type: 'REQUIRE_CAPTCHA',
+        itemId: item.id,
+        itemName: item.name
+      });
+      return;
+    }
+
     if (result.stopped || runner.stopRequested) {
       break;
     }
@@ -673,47 +1003,7 @@ async function runQueueLoop() {
     // Item finished (success / skipped / error), dequeue it
     runner.queue.shift();
     runner.done += 1;
-
-    const record = {
-      id: item.id,
-      nama: result.details?.nama || item.name,
-      url: item.url,
-      kab: item.kab || '',
-      kbli: result.details?.kbli || item.kbli || '',
-      kategori: result.details?.kategori || item.kat || '',
-      tahunOperasi: result.details?.tahunOperasi || '',
-      tenagaKerja: result.details?.tenagaKerja || '',
-      kelasTk: result.details?.kelasTk || '',
-      skalaOmzet: result.details?.skalaOmzet || '',
-      kegiatanUtama: result.details?.kegiatanUtama || '',
-      produkLayanan: result.details?.produkLayanan || '',
-      yangDitemukan: result.details?.yangDitemukan || '',
-      usulanText: result.details?.usulanText || '',
-      komponen: result.details?.komponen || [],
-      perbandingan: result.details?.perbandingan || {
-        rasioFinal: item.rasio || '-',
-        statusRentang: item.cek || '-',
-        kontrolFinal: item.upah || '-'
-      },
-      hasil: result.status,
-      pesan: result.flash || result.reason || result.error || '',
-      waktu: new Date().toISOString()
-    };
-
-    if (result.status === 'DITERIMA') {
-      runner.successCount += 1;
-      addLog(`[${item.id}] ${record.nama} -> SELESAI (${record.pesan})`, 'success');
-      await appendProcessedItem(record);
-    } else if (result.status === 'DILEWATI') {
-      runner.skippedCount += 1;
-      addLog(`[${item.id}] ${record.nama} -> DILEWATI: ${record.pesan}`, 'warn');
-      await appendProcessedItem(record);
-    } else {
-      runner.errorCount += 1;
-      addLog(`[${item.id}] ${record.nama} -> GAGAL: ${record.pesan}`, 'error');
-      await appendProcessedItem(record);
-    }
-
+    await recordBusinessOutcome(item, result);
     await broadcastState();
 
     if (runner.queue.length > 0 && !runner.stopRequested && runner.delayMs > 0) {
@@ -825,6 +1115,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         runner.stopRequested = false;
         runner.pausedForLogin = false;
+        runner.pausedForCaptcha = false;
+        runner.captchaTabId = null;
+        runner.captchaItem = null;
+        runner.captchaDetails = null;
         runner.listTabId = sender?.tab?.id || null;
         runner.listUrl = msg.listUrl || '';
         runner.queue = items.slice();
@@ -863,14 +1157,32 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         break;
       }
 
+      case 'FOCUS_CAPTCHA_TAB': {
+        if (runner.captchaTabId) {
+          await chrome.tabs.update(runner.captchaTabId, { active: true }).catch(() => {});
+        }
+        sendResponse({ ok: true });
+        break;
+      }
+
+      case 'RESUME_AFTER_CAPTCHA': {
+        const res = await tryResumeAfterCaptcha(false);
+        sendResponse(res);
+        break;
+      }
+
       case 'STOP_BATCH': {
         runner.pendingAutoStartTabId = null;
-        if (!runner.running && !runner.pausedForLogin) {
+        if (!runner.running && !runner.pausedForLogin && !runner.pausedForCaptcha) {
           sendResponse({ ok: true });
           return;
         }
         runner.stopRequested = true;
         runner.pausedForLogin = false;
+        runner.pausedForCaptcha = false;
+        runner.captchaTabId = null;
+        runner.captchaItem = null;
+        runner.captchaDetails = null;
         if (runner.activeBgTabId) {
           await safeRemoveTab(runner.activeBgTabId);
           runner.activeBgTabId = null;
@@ -911,4 +1223,111 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   })();
 
   return true;
+});
+
+let resumingCaptchaLock = false;
+
+async function tryResumeAfterCaptcha(fromAutoTrigger = false) {
+  if (resumingCaptchaLock) {
+    return { ok: false, error: 'Sedang memeriksa status CAPTCHA...' };
+  }
+  if (runner.running) {
+    return { ok: false, error: 'Sudah berjalan.' };
+  }
+  if (!runner.pausedForCaptcha) {
+    return { ok: true, empty: true };
+  }
+
+  resumingCaptchaLock = true;
+  try {
+    const captchaTabId = runner.captchaTabId;
+    const captchaItem = runner.captchaItem || runner.queue[0];
+
+    if (captchaTabId && captchaItem) {
+      try {
+        const tabInfo = await chrome.tabs.get(captchaTabId).catch(() => null);
+        if (tabInfo) {
+          const checkExec = await chrome.scripting.executeScript({
+            target: { tabId: captchaTabId },
+            args: [captchaItem.id],
+            func: pageVerifyAfterSubmit
+          });
+          const checkRes = checkExec?.[0]?.result;
+
+          if (checkRes?.needsCaptcha) {
+            if (!fromAutoTrigger) {
+              await chrome.tabs.update(captchaTabId, { active: true }).catch(() => {});
+            }
+            if (checkRes.error) {
+              addLog(`[${captchaItem.id}] CAPTCHA belum valid: ${checkRes.error}`, 'warn');
+              await broadcastState();
+            }
+            return {
+              ok: false,
+              error: checkRes.error || 'CAPTCHA masih terlihat di tab tersebut. Selesaikan dan kirim terlebih dahulu.'
+            };
+          }
+
+          if (checkRes?.ok) {
+            await safeRemoveTab(captchaTabId);
+            if (runner.queue[0]?.id === captchaItem.id) {
+              runner.queue.shift();
+              runner.done += 1;
+            }
+            await recordBusinessOutcome(captchaItem, {
+              status: 'DITERIMA',
+              flash: checkRes.flash || 'Diselesaikan manual setelah CAPTCHA.',
+              details: runner.captchaDetails
+            });
+          } else if (fromAutoTrigger) {
+            // Do not auto-close if not confirmed saved yet
+            return { ok: false, error: checkRes?.error || 'Belum terkonfirmasi tersimpan.' };
+          } else {
+            await safeRemoveTab(captchaTabId);
+          }
+        }
+      } catch {
+        if (fromAutoTrigger) {
+          return { ok: false, error: 'Gagal memeriksa tab CAPTCHA.' };
+        }
+        await safeRemoveTab(captchaTabId);
+      }
+    }
+
+    runner.pausedForCaptcha = false;
+    runner.captchaTabId = null;
+    runner.captchaItem = null;
+    runner.captchaDetails = null;
+
+    if (runner.listTabId) {
+      await chrome.tabs.update(runner.listTabId, { active: true }).catch(() => {});
+    }
+
+    if (runner.queue.length === 0) {
+      runner.currentItem = null;
+      await broadcastState();
+      return { ok: true, empty: true };
+    }
+
+    runner.stopRequested = false;
+    addLog(`Melanjutkan ${runner.queue.length} usaha tersisa setelah CAPTCHA...`, 'info');
+    runQueueLoop();
+    return { ok: true };
+  } finally {
+    resumingCaptchaLock = false;
+  }
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (
+    runner.pausedForCaptcha &&
+    runner.captchaTabId === tabId &&
+    changeInfo.status === 'complete'
+  ) {
+    setTimeout(() => {
+      if (runner.pausedForCaptcha && runner.captchaTabId === tabId) {
+        tryResumeAfterCaptcha(true);
+      }
+    }, 350);
+  }
 });
