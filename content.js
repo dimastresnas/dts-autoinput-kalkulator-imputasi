@@ -100,6 +100,7 @@
     ],
     tk: [
       { name: 'kab', type: 'select', label: 'Kabupaten/Kota', options: DEFAULT_KAB_OPTIONS },
+      { name: 'kec', type: 'select', label: 'Kecamatan', options: [{ value: '', label: 'Semua' }] },
       { name: 'kategori', type: 'select', label: 'Kategori', options: DEFAULT_KATEGORI_OPTIONS },
       {
         name: 'upah',
@@ -152,6 +153,7 @@
     },
     tk: {
       kab: '3273',
+      kec: '',
       kategori: '',
       upah: '',
       status: 'usulan',
@@ -161,10 +163,14 @@
     }
   };
 
-  const REQUIRED_TAGS = {
-    keuangan: { cek: 'wajib: dalam rentang', status: 'wajib: belum' },
-    tk: { status: 'wajib: usulan', putus: 'wajib: belum' }
-  };
+  function getRequiredTags(mode, tkAction) {
+    if (mode === 'tk') {
+      return tkAction === 'ubah'
+        ? { putus: 'wajib: belum' }
+        : { status: 'wajib: usulan', putus: 'wajib: belum' };
+    }
+    return { cek: 'wajib: dalam rentang', status: 'wajib: belum' };
+  }
 
   const uiState = {
     activeTab: 'filter', // 'filter' | 'table' | 'logs'
@@ -196,7 +202,8 @@
     },
     autoOptions: {
       autoContinue: false,
-      delayMs: 500
+      delayMs: 500,
+      tkAction: 'ubah' // 'ubah' (Adjustment NLP + Simpan nilai saya) | 'terima' (Terima usulan)
     },
     maxPages: 1,
     tableSearch: '',
@@ -424,10 +431,11 @@
 
       tr.dataset.aiUsahaId = id;
 
+      const tkAction = uiState.autoOptions.tkAction === 'terima' ? 'terima' : 'ubah';
       const cekLower = cek.toLowerCase();
       const isReadyStatus =
         pageMode === 'tk'
-          ? cekLower === 'usulan' || cekLower === 'ada usulan'
+          ? tkAction === 'ubah' || cekLower === 'usulan' || cekLower === 'ada usulan'
           : cekLower === 'dalam rentang';
       const statusLower = status.toLowerCase();
       const isBelum = statusLower === 'belum' || statusLower === 'belum diputuskan';
@@ -435,6 +443,7 @@
       if (isReadyStatus && isBelum) {
         eligible.push({
           mode: pageMode,
+          actionType: pageMode === 'tk' ? tkAction : 'terima',
           id,
           name,
           url: href,
@@ -493,8 +502,8 @@
           'margin-top:3px;font-size:11px;font-weight:700;display:inline-block;padding:1px 7px;border-radius:999px;';
         targetTd.appendChild(badge);
       }
-      if (rec.hasil === 'DITERIMA') {
-        badge.textContent = '✓ Auto: DITERIMA';
+      if (rec.hasil === 'DITERIMA' || rec.hasil === 'DIUBAH') {
+        badge.textContent = `✓ Auto: ${rec.hasil}`;
         badge.style.background = '#dff5e8';
         badge.style.color = '#1b6b45';
       } else if (rec.hasil === 'DILEWATI') {
@@ -1043,6 +1052,10 @@
               <button class="mode-btn active" type="button" data-mode="keuangan">7 Komponen Keuangan</button>
               <button class="mode-btn" type="button" data-mode="tk">Tenaga Kerja</button>
             </div>
+            <div class="mode-switch" id="tkActionSwitch" style="display:none;">
+              <button class="mode-btn active" type="button" data-tk-action="ubah">Adjustment NLP (Simpan nilai saya)</button>
+              <button class="mode-btn" type="button" data-tk-action="terima">Terima Usulan (Status = usulan)</button>
+            </div>
             <div class="form-grid" id="dynamicFilterGrid"></div>
 
             <div class="filter-actions">
@@ -1109,13 +1122,21 @@
 
   function renderFilters() {
     const mode = uiState.selectedMode;
+    const tkAction = uiState.autoOptions.tkAction === 'terima' ? 'terima' : 'ubah';
     const schema = uiState.schemasByMode[mode] || DEFAULT_SCHEMAS[mode];
     const f = getActiveFilterConfig();
-    const reqTags = REQUIRED_TAGS[mode] || {};
+    const reqTags = getRequiredTags(mode, tkAction);
 
-    shadow.querySelectorAll('.mode-btn').forEach((btn) => {
+    shadow.querySelectorAll('.mode-btn[data-mode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === mode);
     });
+    const tkSwitch = $('tkActionSwitch');
+    if (tkSwitch) {
+      tkSwitch.style.display = mode === 'tk' ? 'grid' : 'none';
+      tkSwitch.querySelectorAll('.mode-btn[data-tk-action]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tkAction === tkAction);
+      });
+    }
 
     const grid = $('dynamicFilterGrid');
     const fieldsHtml = schema
@@ -1180,8 +1201,13 @@
     });
 
     if (mode === 'tk') {
-      $('modeNoteBox').innerHTML =
-        'Mode <b>Tenaga Kerja</b>: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Status = <b>usulan</b> dan Keputusan = <b>belum</b>.';
+      if (tkAction === 'ubah') {
+        $('modeNoteBox').innerHTML =
+          'Mode <b>TK Adjustment NLP</b>: membuka semua usaha dengan Keputusan = <b>belum</b>, menganalisis nama usaha via NLP (perempuan/ibu/bu/teteh/teh → <b>0/1/0/1</b>, selainnya → <b>1/0/0/1</b>), lalu klik <b>Simpan nilai saya</b> hingga muncul <b>Tersimpan: ...</b>.';
+      } else {
+        $('modeNoteBox').innerHTML =
+          'Mode <b>TK Terima Usulan</b>: hanya membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Status = <b>usulan</b> dan Keputusan = <b>belum</b>.';
+      }
     } else {
       $('modeNoteBox').innerHTML =
         'Mode <b>7 Komponen Keuangan</b>: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Usulan = <b>dalam rentang</b> dan Keputusan = <b>belum</b>.';
@@ -1272,9 +1298,12 @@
     } else if (s.pausedForLogin) {
       $('currentStage').textContent = 'Menunggu login untuk melanjutkan antrean...';
     } else {
+      const tkAction = uiState.autoOptions.tkAction === 'terima' ? 'terima' : 'ubah';
       $('currentStage').textContent =
         detectPageMode() === 'tk'
-          ? 'Siap memproses Tenaga Kerja (status: usulan, keputusan: belum).'
+          ? tkAction === 'ubah'
+            ? 'Siap Adjustment NLP TK (Keputusan: belum → Simpan nilai saya).'
+            : 'Siap Terima Usulan TK (status: usulan, keputusan: belum).'
           : 'Siap memproses 7 Komponen Keuangan (cek: dalam rentang, status: belum).';
     }
 
@@ -1314,7 +1343,11 @@
           ? '<span class="badge b-mode">TK</span>'
           : '<span class="badge b-mode-keu">Keuangan</span>';
         const badgeCls =
-          item.hasil === 'DITERIMA' ? 'b-ok' : item.hasil === 'DILEWATI' ? 'b-warn' : 'b-bad';
+          item.hasil === 'DITERIMA' || item.hasil === 'DIUBAH'
+            ? 'b-ok'
+            : item.hasil === 'DILEWATI'
+              ? 'b-warn'
+              : 'b-bad';
         const missingCols = (item.komponen || []).filter((k) => k.isMissing);
         const summaryLine = isTk
           ? (item.tkSummary ||
@@ -1535,7 +1568,8 @@
   async function saveCurrentOptions() {
     const autoOptions = {
       autoContinue: $('optAutoContinue').checked,
-      delayMs: Math.max(0, parseInt($('optDelayMs').value || '500', 10) || 0)
+      delayMs: Math.max(0, parseInt($('optDelayMs').value || '500', 10) || 0),
+      tkAction: uiState.autoOptions.tkAction === 'terima' ? 'terima' : 'ubah'
     };
     uiState.autoOptions = autoOptions;
     await chrome.runtime.sendMessage({ type: 'SAVE_AUTO_OPTIONS', autoOptions });
@@ -1587,7 +1621,16 @@
     const { eligible } = scrapeListRows();
     if (eligible.length === 0) {
       if (chosenMode === 'tk') {
-        if (chosenFilters.status !== 'usulan' || chosenFilters.putus !== 'belum') {
+        const tkAction = uiState.autoOptions.tkAction === 'terima' ? 'terima' : 'ubah';
+        if (tkAction === 'ubah') {
+          if (chosenFilters.putus !== 'belum') {
+            $('currentStage').textContent =
+              `Halaman memakai filter Keputusan="${chosenFilters.putus || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
+          } else {
+            $('currentStage').textContent =
+              'Tidak ada usaha Tenaga Kerja dengan keputusan "belum" pada halaman ini.';
+          }
+        } else if (chosenFilters.status !== 'usulan' || chosenFilters.putus !== 'belum') {
           $('currentStage').textContent =
             `Halaman memakai filter Status="${chosenFilters.status || 'Semua'}" / Keputusan="${chosenFilters.putus || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
         } else {
@@ -1831,10 +1874,19 @@
       }
     });
 
-    shadow.querySelectorAll('.mode-btn').forEach((btn) => {
+    shadow.querySelectorAll('.mode-btn[data-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         uiState.selectedMode = btn.dataset.mode === 'tk' ? 'tk' : 'keuangan';
         renderFilters();
+      });
+    });
+
+    shadow.querySelectorAll('.mode-btn[data-tk-action]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        uiState.autoOptions.tkAction = btn.dataset.tkAction === 'terima' ? 'terima' : 'ubah';
+        await saveCurrentOptions();
+        renderFilters();
+        renderSummary();
       });
     });
 
@@ -1848,9 +1900,10 @@
 
     $('presetWajibBtn').addEventListener('click', async () => {
       const mode = uiState.selectedMode;
+      const tkAction = uiState.autoOptions.tkAction === 'terima' ? 'terima' : 'ubah';
       const f = readFiltersFromInputs();
       if (mode === 'tk') {
-        f.status = 'usulan';
+        f.status = tkAction === 'ubah' ? '' : 'usulan';
         f.putus = 'belum';
       } else {
         f.cek = 'dalam rentang';
@@ -1968,7 +2021,7 @@
     if (res?.ok) {
       uiState.batchState = res.state || uiState.batchState;
       uiState.processedItems = res.processedItems || [];
-      uiState.autoOptions = res.autoOptions || uiState.autoOptions;
+      uiState.autoOptions = { ...uiState.autoOptions, ...(res.autoOptions || {}) };
       uiState.visible = res.popupState?.visible !== false;
       uiState.minimized = !!res.popupState?.minimized;
       if (res.schemasByMode) {

@@ -13,6 +13,7 @@ const DEFAULT_FILTER_BY_MODE = {
   },
   tk: {
     kab: '3273',
+    kec: '',
     kategori: '',
     upah: '',
     status: 'usulan',
@@ -353,8 +354,10 @@ async function safeRemoveTab(tabId) {
 }
 
 // Injected into background detail tab to verify, wait for countdown, and extract details
-function pageInspectAndWaitForButton() {
+function pageInspectAndWaitForButton(actionType = 'terima') {
   return new Promise((resolve) => {
+    const isAdjust = actionType === 'ubah';
+
     const detectCaptcha = () => {
       if (
         document.querySelector(
@@ -390,6 +393,189 @@ function pageInspectAndWaitForButton() {
       return false;
     };
 
+    // NLP Indonesian/Sundanese/Javanese name & title gender analyzer for business names
+    const classifyBusinessName = (rawName) => {
+      const normalized = String(rawName || '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (!normalized) {
+        return {
+          gender: 'laki',
+          reason: 'Nama usaha kosong (default laki-laki)',
+          values: { tk_laki: '1', tk_pr: '0', tk_dibayar: '0', tk_tdk_dibayar: '1' }
+        };
+      }
+
+      // Check beverage "teh" contexts so "ES TEH" / "TEH POCI" is NOT treated as Sundanese "Teteh"
+      const teaCleaned = normalized
+        .replace(/\b(es|minum|minuman|kedai|depot|daun|serbuk|kopi|jual)\s+teh\b/g, ' ')
+        .replace(/\bteh\s+(poci|manis|tarik|solo|tawar|botol|pucuk|gelas|hijau|hangat|panas|dingin|sari|celup|tubruk|kotak|jumbo|enak|segar)\b/g, ' ');
+
+      const femaleHonorificRegex = /\b(ibu|bu|teteh|teh|neng|neneng|eneng|mbak|mba|mbok|nyai|nyi|nyonya|ny|hj|hajjah|umi|ummi|mamah|mama|oma|tante|bunda|ceu|ceuceu|ema|emak|bibi|bi|nona|nn|binti|sista)\b/;
+      const femaleHonorificMatch = teaCleaned.match(femaleHonorificRegex);
+      if (femaleHonorificMatch) {
+        return {
+          gender: 'perempuan',
+          reason: `Sapaan perempuan ("${femaleHonorificMatch[1]}")`,
+          values: { tk_laki: '0', tk_pr: '1', tk_dibayar: '0', tk_tdk_dibayar: '1' }
+        };
+      }
+
+      const maleTitleClean = normalized.replace(/\bbaju\s+koko\b/g, ' ');
+      const maleHonorificRegex = /\b(pak|bapak|bpk|kang|akang|mas|bang|abang|mang|mamang|pa|haji|abi|papa|papah|om|uwa|koko|bin|aki|bah|abah)\b/;
+      const maleHonorificMatch = maleTitleClean.match(maleHonorificRegex);
+
+      const NOISE_WORDS = new Set([
+        'unit', 'penunjang', 'jongko', 'pd', 'pt', 'cv', 'ud', 'tb', 'rm', 'km',
+        'toko', 'warung', 'kios', 'lapak', 'gudang', 'depot', 'kedai', 'bengkel',
+        'laundry', 'loundry', 'salon', 'counter', 'konter', 'olshop', 'shop', 'store',
+        'cell', 'jaya', 'makmur', 'berkah', 'barokah', 'sejahtera', 'mandiri', 'abadi',
+        'sentosa', 'sinar', 'cahaya', 'karya', 'usaha', 'niaga', 'mitra', 'nusantara',
+        'indonesia', 'bandung', 'mandala', 'sarana', 'buana', 'persada', 'pratama',
+        'perdana', 'citra', 'indah', 'surya', 'bintang', 'matahari', 'remaja', 'mawar',
+        'harapan', 'murni', 'utama', 'prima', 'mulia', 'putra', 'anugerah', 'rejeki',
+        'rezeki', 'dagang', 'perdagangan', 'jualan', 'jual', 'sayur', 'sayuran', 'buah',
+        'daging', 'sapi', 'ayam', 'ikan', 'beras', 'sembako', 'pakaian', 'baju', 'celana',
+        'kemeja', 'tas', 'sepatu', 'sandal', 'batik', 'koko', 'makanan', 'minuman',
+        'jajanan', 'gorengan', 'bakso', 'mie', 'soto', 'sate', 'nasi', 'kopi', 'teh',
+        'es', 'roti', 'kue', 'agrem', 'fotocopy', 'percetakan', 'bangunan', 'material',
+        'elektronik', 'pulsa', 'motor', 'mobil', 'variasi', 'aksesoris', 'kosmetik',
+        'parfum', 'sehat', 'kelontong', 'serba', 'ada', 'murah', 'laris', 'berdua',
+        'bersama', 'keluarga', 'saudara', 'dua', 'tiga', 'satu', 'sari'
+      ]);
+
+      const FEMALE_NAMES = new Set([
+        'siti', 'sri', 'ani', 'anna', 'ana', 'anie', 'ai', 'iis', 'euis', 'imas', 'cicih',
+        'cucu', 'dedeh', 'enin', 'entik', 'entin', 'esih', 'eti', 'etih', 'ida', 'iik',
+        'iin', 'ika', 'ike', 'ikah', 'inah', 'ine', 'intan', 'ira', 'irma', 'irna', 'ita',
+        'iti', 'iyam', 'iyoh', 'kokom', 'komariah', 'komala', 'lala', 'laila', 'layla',
+        'lani', 'lena', 'leni', 'lia', 'lilis', 'lina', 'linda', 'lisa', 'listi', 'lola',
+        'lucy', 'lusi', 'lusiana', 'maesaroh', 'maemunah', 'maya', 'mela', 'meli', 'melia',
+        'melinda', 'mery', 'meri', 'mia', 'mimin', 'mira', 'mirna', 'mona', 'monica',
+        'mutia', 'mutiara', 'nana', 'nani', 'nanik', 'narti', 'natalia', 'nela', 'neli',
+        'nenden', 'neni', 'neti', 'nia', 'nika', 'nila', 'nina', 'nining', 'nisa',
+        'nisrina', 'nita', 'noni', 'nova', 'novi', 'novia', 'novita', 'nur', 'nuraini',
+        'nurhayati', 'nurjanah', 'nurlaila', 'nurul', 'nuryati', 'oktaviani', 'oneng',
+        'oon', 'opah', 'pipih', 'pipit', 'popon', 'poppy', 'puji', 'puput', 'puspa',
+        'putri', 'rahayu', 'rahma', 'rahmawati', 'rani', 'ratih', 'ratna', 'ratnawati',
+        'reni', 'renny', 'resti', 'retno', 'ria', 'riana', 'rianti', 'rika', 'rini',
+        'riri', 'ririn', 'risma', 'risti', 'rita', 'rizka', 'rizkiya', 'rohaeti',
+        'rohayah', 'rohmah', 'rohani', 'rosa', 'rosita', 'rosmala', 'rosmawati',
+        'rostika', 'rumi', 'rusmiati', 'salma', 'salsa', 'salsabila', 'santi', 'sarah',
+        'sartika', 'selvi', 'sely', 'septi', 'sinta', 'sintia', 'sisil', 'siska', 'sofi',
+        'sofia', 'sonia', 'suci', 'suhartini', 'sulastri', 'sumarni', 'sumiati',
+        'sunarti', 'susi', 'susanti', 'susilawati', 'sutini', 'syifa', 'tania', 'tanti',
+        'tari', 'tati', 'tatik', 'tia', 'tiara', 'tika', 'tina', 'tini', 'titik', 'titin',
+        'titing', 'tiwi', 'tuti', 'tutik', 'ulfa', 'ulfah', 'uswatun', 'utami', 'vera',
+        'veronica', 'via', 'vina', 'vivi', 'wati', 'widi', 'widia', 'widya', 'wina',
+        'winda', 'windi', 'wiwi', 'wiwin', 'wulan', 'yani', 'yanti', 'yati', 'yayah',
+        'yeni', 'yenny', 'yessi', 'yeti', 'yeyet', 'yohana', 'yola', 'yosi', 'yulia',
+        'yuliana', 'yuliani', 'yulianti', 'yuliwati', 'yuni', 'yunita', 'yuyun', 'zahra',
+        'zakia', 'zulaikha', 'aisyah', 'fatimah', 'khadijah', 'aminah', 'halimah',
+        'maryam', 'nadia', 'dewi', 'ayu', 'kartika', 'puspita', 'anggraini', 'marlina',
+        'mulyani', 'wahyuni', 'handayani', 'tumingan', 'sartini', 'karsini', 'lasmi',
+        'partini', 'wartini', 'sukmawati', 'ernawati', 'herawati', 'idaroyani', 'entat',
+        'enung', 'epon', 'eti', 'nunung', 'nurnivianti', 'nurhasanah', 'yuliwati'
+      ]);
+
+      const MALE_NAMES = new Set([
+        'asep', 'ujang', 'cecep', 'deden', 'dadan', 'dadang', 'udin', 'usman', 'umar',
+        'ali', 'ahmad', 'muhammad', 'mamat', 'memet', 'wawan', 'iwan', 'roni', 'rudi',
+        'agus', 'budi', 'andi', 'anton', 'ardi', 'arif', 'bambang', 'bayu', 'beni',
+        'cahyo', 'dani', 'darman', 'darmawan', 'deni', 'dodi', 'donny', 'doni', 'edi',
+        'eko', 'eri', 'erik', 'fajar', 'farhan', 'feri', 'firdaus', 'firman', 'galih',
+        'gunawan', 'hadi', 'hafiz', 'hakim', 'hamdan', 'hamzah', 'hanafi', 'handoko',
+        'hari', 'haris', 'haryanto', 'hasan', 'hendra', 'hendri', 'hendrik', 'heri',
+        'herman', 'hidayat', 'hilman', 'ibrahim', 'idris', 'ihsan', 'ikhsan', 'ilham',
+        'imam', 'imron', 'indra', 'irfan', 'irwan', 'iskandar', 'ismail', 'ivan', 'jaja',
+        'jajang', 'jaka', 'jamal', 'joko', 'johan', 'joni', 'kamal', 'kardi', 'karim',
+        'kurnia', 'kurniawan', 'lukman', 'lutfi', 'mahmud', 'malik', 'mansur', 'marzuki',
+        'maulana', 'miftah', 'misbah', 'muhsin', 'mulyadi', 'mulyana', 'munir', 'musa',
+        'mustofa', 'nanang', 'nasir', 'nazar', 'nugraha', 'nugroho', 'nurdin', 'nurhadi',
+        'nurohman', 'opik', 'pandu', 'panji', 'parman', 'prayogo', 'purnomo', 'purwanto',
+        'rachman', 'rafi', 'rahmat', 'rahman', 'ramadhan', 'ramdan', 'randi', 'rendi',
+        'reza', 'rianto', 'ricky', 'ridwan', 'rifai', 'rifki', 'rio', 'risman', 'rizal',
+        'rizki', 'robi', 'rohim', 'rohman', 'romi', 'rosid', 'rozi', 'ruben', 'rudy',
+        'rusdi', 'ruslan', 'rustam', 'saepudin', 'saepul', 'saiful', 'samsul', 'sandi',
+        'sanusi', 'saputra', 'sarif', 'sarip', 'satria', 'setiawan', 'sholeh', 'sigit',
+        'slamet', 'sofyan', 'soleh', 'subagyo', 'subhan', 'sucipto', 'sudirman',
+        'sugeng', 'sugianto', 'sugiharto', 'suhendar', 'suherman', 'sukardi', 'sulaiman',
+        'sumarno', 'sunardi', 'sunaryo', 'suparman', 'supriadi', 'supriatna',
+        'supriyadi', 'supriyanto', 'surachman', 'suryadi', 'suryana', 'susanto',
+        'sutisna', 'sutrisno', 'suwandi', 'suwarno', 'syahrul', 'syaiful', 'syamsudin',
+        'syarif', 'tarman', 'tatang', 'taufik', 'teguh', 'teten', 'toha', 'tomi', 'tomy',
+        'toni', 'tono', 'triyono', 'usep', 'wahyu', 'wahyudi', 'waluyo', 'wibowo',
+        'widodo', 'wijaya', 'winarno', 'wirawan', 'wisnu', 'yadi', 'yahya', 'yanuar',
+        'yanto', 'yatno', 'yayan', 'yogi', 'yohanes', 'yono', 'yosep', 'yudi', 'yudha',
+        'yusuf', 'zainal', 'zaini', 'zaki', 'zakaria', 'zul', 'zulfikar', 'entis',
+        'adang', 'ateng', 'engkus', 'eman', 'endang', 'oded', 'oma', 'oo', 'sujana'
+      ]);
+
+      const FEMALE_SUFFIXES = [
+        'wati', 'yanti', 'yati', 'ningsih', 'nengsih', 'hasanah', 'hayati', 'jannah',
+        'janah', 'fitriani', 'fitriyani', 'anggraini', 'handayani', 'indriani',
+        'oktaviani', 'febrianti', 'marlina', 'sulastri', 'mulyani', 'wahyuni',
+        'komariah', 'yuliana', 'yuliani', 'yulianti', 'yuliwati', 'rosmawati',
+        'rusmiati', 'sumiati', 'sunarti', 'suhartini', 'susilawati'
+      ];
+
+      const MALE_SUFFIXES = [
+        'udin', 'uddin', 'yadi', 'priadi', 'supriyanto', 'haryanto', 'susanto',
+        'sutrisno', 'suhendar', 'suherman', 'gunawan', 'kurniawan', 'darmawan',
+        'setiawan', 'hermawan', 'hendrawan', 'purwanto', 'nugroho', 'nugraha',
+        'saputra', 'wibowo', 'widodo', 'santoso', 'hidayat', 'firdaus', 'maulana',
+        'zulfikar'
+      ];
+
+      const tokens = normalized
+        .split(' ')
+        .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !NOISE_WORDS.has(t));
+
+      const matchedFemale = [];
+      const matchedMale = [];
+
+      for (const t of tokens) {
+        if (FEMALE_NAMES.has(t) || FEMALE_SUFFIXES.some((sfx) => t.length > sfx.length + 1 && t.endsWith(sfx))) {
+          matchedFemale.push(t);
+        } else if (MALE_NAMES.has(t) || MALE_SUFFIXES.some((sfx) => t.length > sfx.length + 1 && t.endsWith(sfx))) {
+          matchedMale.push(t);
+        }
+      }
+
+      if (maleHonorificMatch && matchedFemale.length === 0) {
+        return {
+          gender: 'laki',
+          reason: `Sapaan laki-laki ("${maleHonorificMatch[1]}")${matchedMale.length ? ` + nama (${matchedMale.join(', ')})` : ''}`,
+          values: { tk_laki: '1', tk_pr: '0', tk_dibayar: '0', tk_tdk_dibayar: '1' }
+        };
+      }
+
+      if (matchedFemale.length > 0 && matchedFemale.length >= matchedMale.length) {
+        return {
+          gender: 'perempuan',
+          reason: `Nama perempuan (${matchedFemale.join(', ')})`,
+          values: { tk_laki: '0', tk_pr: '1', tk_dibayar: '0', tk_tdk_dibayar: '1' }
+        };
+      }
+
+      if (matchedMale.length > 0) {
+        return {
+          gender: 'laki',
+          reason: `Nama laki-laki (${matchedMale.join(', ')})`,
+          values: { tk_laki: '1', tk_pr: '0', tk_dibayar: '0', tk_tdk_dibayar: '1' }
+        };
+      }
+
+      return {
+        gender: 'laki',
+        reason: 'Tidak terdeteksi nama perempuan (default laki-laki)',
+        values: { tk_laki: '1', tk_pr: '0', tk_dibayar: '0', tk_tdk_dibayar: '1' }
+      };
+    };
+
     const isLogin =
       location.pathname === '/login' ||
       (!!document.querySelector('form input[name="username"]') &&
@@ -406,14 +592,20 @@ function pageInspectAndWaitForButton() {
 
     const form = document.querySelector('form[action^="/simpan/"], form[action^="/tk/simpan/"]');
     const isTk = !!form && (form.getAttribute('action') || '').startsWith('/tk/simpan/');
-    const btnTerima = form ? form.querySelector('button[name="aksi"][value="terima"]') : null;
+    const targetBtn = form
+      ? form.querySelector(
+          isAdjust ? 'button[name="aksi"][value="ubah"]' : 'button[name="aksi"][value="terima"]'
+        )
+      : null;
     const h2 = document.querySelector('h2')?.textContent?.trim() || '';
 
-    if (!form || !btnTerima) {
+    if (!form || !targetBtn) {
       const flash = document.querySelector('.flash')?.textContent?.trim() || '';
       resolve({
         skip: true,
-        reason: flash || 'Tombol "Terima usulan" tidak ditemukan (usaha mungkin sudah diputuskan).'
+        reason:
+          flash ||
+          `Tombol "${isAdjust ? 'Simpan nilai saya' : 'Terima usulan'}" tidak ditemukan (usaha mungkin sudah diputuskan).`
       });
       return;
     }
@@ -426,7 +618,7 @@ function pageInspectAndWaitForButton() {
       const checkReady = () => {
         const tungguEl = document.getElementById('tunggu');
         const waitText = tungguEl ? tungguEl.textContent.trim() : '';
-        const isDisabled = !!btnTerima.disabled;
+        const isDisabled = !!targetBtn.disabled;
 
         // Wait at least 600ms initially so load listener timer has time to attach
         const elapsed = Date.now() - startedAt;
@@ -448,19 +640,22 @@ function pageInspectAndWaitForButton() {
         if (isTk) {
           const hiddenStatus = form.querySelector('input[name="status"]')?.value?.trim()?.toLowerCase() || '';
           const jmlText = document.getElementById('jml')?.textContent?.trim() || '';
-          if (hiddenStatus && hiddenStatus !== 'usulan' && hiddenStatus !== 'ada usulan') {
-            resolve({
-              skip: true,
-              reason: `Status usulan TK bukan "usulan" (terdeteksi: "${hiddenStatus}").`
-            });
-            return;
-          }
-          if (jmlText && /belum sama/i.test(jmlText)) {
-            resolve({
-              skip: true,
-              reason: `Total TK belum cocok (${jmlText}).`
-            });
-            return;
+
+          if (!isAdjust) {
+            if (hiddenStatus && hiddenStatus !== 'usulan' && hiddenStatus !== 'ada usulan') {
+              resolve({
+                skip: true,
+                reason: `Status usulan TK bukan "usulan" (terdeteksi: "${hiddenStatus}").`
+              });
+              return;
+            }
+            if (jmlText && /belum sama/i.test(jmlText)) {
+              resolve({
+                skip: true,
+                reason: `Total TK belum cocok (${jmlText}).`
+              });
+              return;
+            }
           }
 
           const idMatch = location.pathname.match(/\/tk\/([^/?#]+)/);
@@ -479,21 +674,30 @@ function pageInspectAndWaitForButton() {
             c.innerText.replace(/\s+/g, ' ').trim()
           );
 
+          const nlp = isAdjust ? classifyBusinessName(h2) : null;
+
           const komponen = Array.from(form.querySelectorAll('table tbody tr')).map((tr) => {
             const tds = tr.querySelectorAll('td');
             const label = tds[0]?.textContent?.trim() || '';
             const asli = tds[1]?.textContent?.trim() || '';
             const usulan = tds[2]?.textContent?.trim() || '';
-            const finalVal = tds[3]?.querySelector('input')?.value?.trim() || '';
+            const inp = tds[3]?.querySelector('input');
+            const k = inp?.dataset?.k || '';
+            const finalVal = isAdjust && nlp && nlp.values[k] !== undefined
+              ? nlp.values[k]
+              : inp?.value?.trim() || '';
             return { nama: label, isMissing: false, asli, usulan, finalVal };
           });
 
           const totalMatch = jmlText.match(/total\s+jenis\s+kelamin\s+(\d+)/i);
-          const totalTk = totalMatch ? totalMatch[1] : '-';
+          const totalTk = isAdjust ? '1' : totalMatch ? totalMatch[1] : '-';
 
           setTimeout(() => {
             resolve({
               ready: true,
+              adjustValues: nlp ? nlp.values : null,
+              nlpReason: nlp ? nlp.reason : '',
+              nlpGender: nlp ? nlp.gender : '',
               details: {
                 mode: 'tk',
                 id,
@@ -504,14 +708,16 @@ function pageInspectAndWaitForButton() {
                 skalaOmzet: skalaChip,
                 tenagaKerja: totalTk,
                 kegiatanUtama: callouts[0] || '',
-                usulanText: callouts[1] || '',
-                tkSummary: jmlText || `${totalTk} TK`,
+                usulanText: nlp ? `NLP (${nlp.gender}): ${nlp.reason}` : callouts[1] || '',
+                tkSummary: nlp
+                  ? `L:${nlp.values.tk_laki} P:${nlp.values.tk_pr} D:${nlp.values.tk_dibayar} TD:${nlp.values.tk_tdk_dibayar} · ${nlp.gender}`
+                  : jmlText || `${totalTk} TK`,
                 komponen,
                 perbandingan: {
                   rasioFinal: `${totalTk} TK`,
                   ntbFinal: upahChip.replace(/^Upah\/gaji setahun\s*/i, '') || '-',
-                  statusRentang: hiddenStatus || 'usulan',
-                  kontrolFinal: /cocok/i.test(jmlText) ? 'cocok' : jmlText || '-'
+                  statusRentang: nlp ? `NLP: ${nlp.gender}` : hiddenStatus || 'usulan',
+                  kontrolFinal: nlp ? nlp.reason : /cocok/i.test(jmlText) ? 'cocok' : jmlText || '-'
                 }
               }
             });
@@ -657,21 +863,50 @@ function pageInspectAndWaitForButton() {
   });
 }
 
-function pageClickTerimaUsulan() {
-  const btn = document.querySelector(
-    'form[action^="/simpan/"] button[name="aksi"][value="terima"], form[action^="/tk/simpan/"] button[name="aksi"][value="terima"]'
+function pageClickSubmitAction(actionType = 'terima', adjustValues = null) {
+  const isAdjust = actionType === 'ubah';
+  const form = document.querySelector('form[action^="/simpan/"], form[action^="/tk/simpan/"]');
+  if (!form) {
+    return { ok: false, error: 'Form simpan tidak ditemukan saat klik.' };
+  }
+
+  if (isAdjust && adjustValues) {
+    const keys = ['tk_laki', 'tk_pr', 'tk_dibayar', 'tk_tdk_dibayar'];
+    for (const k of keys) {
+      const inp = form.querySelector(`input[data-k="${k}"]`);
+      if (!inp) {
+        return { ok: false, error: `Kolom input "${k}" tidak ditemukan.` };
+      }
+      inp.value = String(adjustValues[k] ?? '0');
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    const jmlEl = document.getElementById('jml');
+    if (jmlEl && /belum sama/i.test(jmlEl.textContent || '')) {
+      return { ok: false, error: `Total TK tidak cocok: ${jmlEl.textContent.trim()}` };
+    }
+  }
+
+  const btn = form.querySelector(
+    isAdjust ? 'button[name="aksi"][value="ubah"]' : 'button[name="aksi"][value="terima"]'
   );
   if (!btn) {
-    return { ok: false, error: 'Tombol "Terima usulan" tidak ditemukan saat klik.' };
+    return {
+      ok: false,
+      error: `Tombol "${isAdjust ? 'Simpan nilai saya' : 'Terima usulan'}" tidak ditemukan saat klik.`
+    };
   }
   if (btn.disabled) {
-    return { ok: false, error: 'Tombol "Terima usulan" masih nonaktif.' };
+    return {
+      ok: false,
+      error: `Tombol "${isAdjust ? 'Simpan nilai saya' : 'Terima usulan'}" masih nonaktif.`
+    };
   }
   btn.click();
   return { ok: true };
 }
 
-async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan') {
+async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan', actionType = 'terima') {
   const detectCaptcha = () => {
     if (
       document.querySelector(
@@ -737,15 +972,25 @@ async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan') {
 
   const flashSuccess = document.querySelector('.flash.success');
   if (flashSuccess) {
-    return {
-      ok: true,
-      flash: flashSuccess.textContent.trim(),
-      finalUrl: location.href
-    };
+    const flashText = flashSuccess.textContent.trim();
+    if (actionType !== 'ubah' || /tersimpan/i.test(flashText)) {
+      return {
+        ok: true,
+        flash: flashText,
+        finalUrl: location.href
+      };
+    }
   }
 
   const flashOther = document.querySelector('.flash.warn, .flash');
   const flashText = flashOther ? flashOther.textContent.trim() : '';
+
+  if (actionType === 'ubah') {
+    return {
+      ok: false,
+      error: flashText || 'Alert "Tersimpan: ..." belum muncul setelah klik Simpan nilai saya.'
+    };
+  }
 
   // Double-check directly on the server whether this business still has the Terima button
   if (expectedId) {
@@ -864,16 +1109,20 @@ async function processSingleBusiness(item) {
       return { needsLogin: true };
     }
 
+    const actionType = item.actionType === 'ubah' ? 'ubah' : 'terima';
+    const actionLabel = actionType === 'ubah' ? 'Simpan nilai saya' : 'Terima usulan';
+
     runner.currentItem = {
       id: item.id,
       name: item.name,
-      stage: 'Menunggu link terbuka sempurna & tombol aktif...'
+      stage: `Menunggu link terbuka sempurna & tombol "${actionLabel}" aktif...`
     };
-    addLog(`[${item.id}] Menunggu tombol "Terima usulan" aktif...`);
+    addLog(`[${item.id}] Menunggu tombol "${actionLabel}" aktif...`);
     await broadcastState();
 
     const inspectExec = await chrome.scripting.executeScript({
       target: { tabId: bgTab.id },
+      args: [actionType],
       func: pageInspectAndWaitForButton
     });
     const inspectResult = inspectExec?.[0]?.result;
@@ -901,13 +1150,19 @@ async function processSingleBusiness(item) {
     }
 
     const details = inspectResult.details;
+    const adjustValues = inspectResult.adjustValues || null;
+    if (actionType === 'ubah' && inspectResult.nlpReason) {
+      addLog(`[${item.id}] NLP (${inspectResult.nlpGender}): ${inspectResult.nlpReason} -> L:${adjustValues.tk_laki} P:${adjustValues.tk_pr} D:${adjustValues.tk_dibayar} TD:${adjustValues.tk_tdk_dibayar}`);
+    }
 
     runner.currentItem = {
       id: item.id,
       name: item.name,
-      stage: 'Mengklik "Terima usulan" & menunggu simpan ke server...'
+      stage: actionType === 'ubah'
+        ? `Mengisi TK (${adjustValues?.tk_laki}/${adjustValues?.tk_pr}/0/1) & klik "Simpan nilai saya"...`
+        : 'Mengklik "Terima usulan" & menunggu simpan ke server...'
     };
-    addLog(`[${item.id}] Klik "Terima usulan"...`);
+    addLog(`[${item.id}] Klik "${actionLabel}"...`);
     await broadcastState();
 
     let clickError = null;
@@ -916,7 +1171,8 @@ async function processSingleBusiness(item) {
       async () => {
         const clickExec = await chrome.scripting.executeScript({
           target: { tabId: bgTab.id },
-          func: pageClickTerimaUsulan
+          args: [actionType, adjustValues],
+          func: pageClickSubmitAction
         });
         const cr = clickExec?.[0]?.result;
         if (!cr || !cr.ok) {
@@ -936,7 +1192,7 @@ async function processSingleBusiness(item) {
 
     const verifyExec = await chrome.scripting.executeScript({
       target: { tabId: bgTab.id },
-      args: [item.id, item.mode || 'keuangan'],
+      args: [item.id, item.mode || 'keuangan', actionType],
       func: pageVerifyAfterSubmit
     });
     const verifyResult = verifyExec?.[0]?.result;
@@ -957,7 +1213,7 @@ async function processSingleBusiness(item) {
       if (!navRes?.navigated) {
         return {
           status: 'GAGAL',
-          error: verifyResult.error || 'Klik Terima usulan tidak memicu pengiriman ke server.',
+          error: verifyResult.error || `Klik ${actionLabel} tidak memicu pengiriman ke server.`,
           details
         };
       }
@@ -967,7 +1223,7 @@ async function processSingleBusiness(item) {
     }
 
     return {
-      status: 'DITERIMA',
+      status: actionType === 'ubah' ? 'DIUBAH' : 'DITERIMA',
       flash: verifyResult.flash,
       details
     };
@@ -1011,9 +1267,9 @@ async function recordBusinessOutcome(item, result) {
     waktu: new Date().toISOString()
   };
 
-  if (result.status === 'DITERIMA') {
+  if (result.status === 'DITERIMA' || result.status === 'DIUBAH') {
     runner.successCount += 1;
-    addLog(`[${item.id}] ${record.nama} -> SELESAI (${record.pesan})`, 'success');
+    addLog(`[${item.id}] ${record.nama} -> ${result.status} (${record.pesan})`, 'success');
   } else if (result.status === 'DILEWATI') {
     runner.skippedCount += 1;
     addLog(`[${item.id}] ${record.nama} -> DILEWATI: ${record.pesan}`, 'warn');
@@ -1036,10 +1292,11 @@ async function runQueueLoop() {
 
     // Enforce strict filter check on queued item metadata too
     const itemMode = item.mode === 'tk' ? 'tk' : 'keuangan';
+    const isAdjust = item.actionType === 'ubah';
     const cekLower = (item.cek || '').trim().toLowerCase();
     const cekOk =
       itemMode === 'tk'
-        ? cekLower === 'usulan' || cekLower === 'ada usulan'
+        ? isAdjust || cekLower === 'usulan' || cekLower === 'ada usulan'
         : cekLower === 'dalam rentang';
     const statusLower = (item.status || '').trim().toLowerCase();
     const statusOk = statusLower === 'belum' || statusLower === 'belum diputuskan';
@@ -1258,7 +1515,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (!msg.keepLogs) {
           runner.logs = [];
         }
-        const modeLabel = items[0]?.mode === 'tk' ? 'Tenaga Kerja (usulan & belum)' : '7 Komponen Keuangan (dalam rentang & belum)';
+        const modeLabel =
+          items[0]?.mode === 'tk'
+            ? items[0]?.actionType === 'ubah'
+              ? 'Tenaga Kerja - Adjustment NLP & Simpan Nilai Saya'
+              : 'Tenaga Kerja - Terima Usulan (usulan & belum)'
+            : '7 Komponen Keuangan (dalam rentang & belum)';
         addLog(`Memulai autoproses ${items.length} usaha [${modeLabel}]...`);
         sendResponse({ ok: true });
         runQueueLoop();
@@ -1377,7 +1639,7 @@ async function tryResumeAfterCaptcha(fromAutoTrigger = false) {
         if (tabInfo) {
           const checkExec = await chrome.scripting.executeScript({
             target: { tabId: captchaTabId },
-            args: [captchaItem.id, captchaItem.mode || 'keuangan'],
+            args: [captchaItem.id, captchaItem.mode || 'keuangan', captchaItem.actionType || 'terima'],
             func: pageVerifyAfterSubmit
           });
           const checkRes = checkExec?.[0]?.result;
@@ -1403,7 +1665,7 @@ async function tryResumeAfterCaptcha(fromAutoTrigger = false) {
               runner.done += 1;
             }
             await recordBusinessOutcome(captchaItem, {
-              status: 'DITERIMA',
+              status: captchaItem.actionType === 'ubah' ? 'DIUBAH' : 'DITERIMA',
               flash: checkRes.flash || 'Diselesaikan manual setelah CAPTCHA.',
               details: runner.captchaDetails
             });
