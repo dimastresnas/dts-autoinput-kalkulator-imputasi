@@ -144,7 +144,7 @@
       kab: '3273',
       kategori: 'G',
       kelompok: '',
-      cek: 'dalam rentang',
+      cek: '',
       upah: 'lolos',
       nr: '',
       status: 'belum',
@@ -169,7 +169,7 @@
         ? { putus: 'wajib: belum' }
         : { status: 'wajib: usulan', putus: 'wajib: belum' };
     }
-    return { cek: 'wajib: dalam rentang', status: 'wajib: belum' };
+    return { status: 'wajib: belum' };
   }
 
   const uiState = {
@@ -234,8 +234,15 @@
     );
   }
 
+  function getFilterForm() {
+    return document.querySelector('form.flt, form.flt-wrap');
+  }
+
   function isListPage() {
-    return !!document.querySelector('form.flt');
+    return (
+      !!getFilterForm() ||
+      !!document.querySelector('table tbody a[href*="/usaha/"], table tbody a[href*="/tk/"]')
+    );
   }
 
   function escapeHtml(str) {
@@ -248,7 +255,7 @@
   }
 
   function readSchemaFromCurrentPage() {
-    const flt = document.querySelector('form.flt');
+    const flt = getFilterForm();
     if (!flt) return null;
     const fields = [];
     const controls = flt.querySelectorAll('select[name], input[name]');
@@ -306,9 +313,9 @@
 
     const base = { ...(DEFAULT_FILTER_BY_MODE[mode] || {}), ...(fallbackFilter || {}) };
     if (isListPage() && detectPageMode() === mode) {
-      const flt = document.querySelector('form.flt');
+      const flt = getFilterForm();
       for (const field of schema) {
-        const domVal = flt.querySelector(`[name="${field.name}"]`)?.value;
+        const domVal = flt ? flt.querySelector(`[name="${field.name}"]`)?.value : undefined;
         if (hasUrlFilter) {
           base[field.name] = urlParams.get(field.name) ?? domVal ?? base[field.name] ?? '';
         } else if (domVal !== undefined) {
@@ -379,22 +386,22 @@
     };
 
     const colId = idxOf(['id'], 0);
-    const colKab = idxOf(['kab'], 1);
-    const colKbli = idxOf(['kbli'], pageMode === 'tk' ? 4 : 3);
-    const colKat = idxOf(['kat'], pageMode === 'tk' ? 3 : 4);
+    const colKab = idxOf(['wilayah', 'kab'], 1);
+    const colKbli = idxOf(['kbli'], pageMode === 'tk' ? 3 : 3);
+    const colKat = idxOf(['kat'], pageMode === 'tk' ? 3 : 3);
     const colUsulan =
       pageMode === 'tk'
-        ? idxOf(['status'], 12, true)
-        : idxOf(['usulan'], 5);
+        ? idxOf(['status'], 9, true)
+        : idxOf(['usulan'], 4);
     const colRasio =
       pageMode === 'tk'
-        ? idxOf(['usulan total'], 6)
-        : idxOf(['rasio'], 6);
+        ? idxOf(['usulan total', 'usulan'], 5)
+        : idxOf(['rasio'], 4);
     const colUpah =
       pageMode === 'tk'
-        ? idxOf(['upah/gaji', 'upah'], 11)
-        : idxOf(['upah'], 7);
-    const colKeputusan = idxOf(['keputusan'], pageMode === 'tk' ? 13 : 10);
+        ? idxOf(['upah/gaji', 'upah'], 8)
+        : idxOf(['upah'], 5);
+    const colKeputusan = idxOf(['keputusan'], pageMode === 'tk' ? 10 : 7);
 
     const rows = Array.from(table.querySelectorAll('tbody tr'));
     const eligible = [];
@@ -421,11 +428,33 @@
       const name =
         tr.querySelector('a.row-link')?.textContent?.trim() ||
         linkEl.textContent.trim();
-      const kbli = tds[colKbli]?.textContent?.trim() || '';
-      const kat = tds[colKat]?.textContent?.trim() || '';
-      const cek = tds[colUsulan]?.textContent?.trim() || '';
-      const rasioRaw = tds[colRasio]?.textContent?.trim() || '';
-      const rasio = pageMode === 'tk' ? `${rasioRaw} TK` : rasioRaw;
+
+      const kbliCellText = tds[colKbli]?.textContent?.trim() || '';
+      const kbli =
+        colKbli === colKat
+          ? (kbliCellText.match(/\d{4,5}/) || [kbliCellText])[0]
+          : kbliCellText;
+      const katCellText = tds[colKat]?.textContent?.trim() || '';
+      const kat =
+        colKbli === colKat
+          ? (katCellText.match(/kat\s*([a-u])\b/i) || ['', ''])[1]
+          : katCellText;
+
+      const usulanTd = tds[colUsulan];
+      const pillInUsulan = usulanTd?.querySelector('.pill')?.textContent?.trim();
+      const usulanRawText = usulanTd?.textContent?.trim() || '';
+      const cek =
+        pillInUsulan ||
+        (colUsulan === colRasio
+          ? usulanRawText.split(/rasio\s*:/i)[0].trim()
+          : usulanRawText);
+
+      const rasioTdText = tds[colRasio]?.textContent?.trim() || '';
+      const rasioExtracted =
+        colUsulan === colRasio
+          ? (rasioTdText.match(/rasio\s*:\s*([^\s]+)/i) || ['', rasioTdText])[1]
+          : rasioTdText;
+      const rasio = pageMode === 'tk' ? `${rasioExtracted} TK` : rasioExtracted;
       const upah = tds[colUpah]?.textContent?.trim() || '';
       const status = tds[colKeputusan]?.textContent?.trim() || '';
 
@@ -436,7 +465,7 @@
       const isReadyStatus =
         pageMode === 'tk'
           ? tkAction === 'ubah' || cekLower === 'usulan' || cekLower === 'ada usulan'
-          : cekLower === 'dalam rentang';
+          : true; // Keuangan: tidak wajib "dalam rentang" — dicek di halaman detail dari kolom Usulan donor & Nilai final
       const statusLower = status.toLowerCase();
       const isBelum = statusLower === 'belum' || statusLower === 'belum diputuskan';
 
@@ -1033,7 +1062,7 @@
             <span class="cnt bad">Gagal: <b id="cntErr">0</b></span>
             <span class="cnt">Tersimpan: <b id="cntSaved">0</b></span>
           </div>
-          <div class="current-stage" id="currentStage">Siap memproses usaha (cek: dalam rentang, status: belum).</div>
+          <div class="current-stage" id="currentStage">Siap memproses usaha (usulan donor &amp; nilai final terisi, status: belum).</div>
           <div class="controls-row">
             <button class="btn btn-primary" id="startBtn">▶ Mulai Autoproses</button>
             <button class="btn btn-danger" id="stopBtn" disabled>⏹ Berhenti</button>
@@ -1065,7 +1094,7 @@
             </div>
 
             <div class="note-box" id="modeNoteBox">
-              Aturan aman aktif: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Usulan = <b>dalam rentang</b> dan Keputusan = <b>belum</b>.
+              Mode <b>7 Komponen Keuangan</b>: tidak wajib <i>dalam rentang</i>. Selama kolom <b>Usulan donor</b> dan <b>Nilai final</b> sudah terisi semua (dan Keputusan = <b>belum</b>), otomatis klik <b>Terima usulan</b>.
             </div>
 
             <div class="opt-row">
@@ -1210,7 +1239,7 @@
       }
     } else {
       $('modeNoteBox').innerHTML =
-        'Mode <b>7 Komponen Keuangan</b>: autoproses <b>hanya</b> membuka dan mengklik <b>Terima usulan</b> untuk usaha dengan Usulan = <b>dalam rentang</b> dan Keputusan = <b>belum</b>.';
+        'Mode <b>7 Komponen Keuangan</b>: tidak wajib <i>dalam rentang</i>. Selama kolom <b>Usulan donor</b> dan <b>Nilai final</b> sudah terisi semua (dan Keputusan = <b>belum</b>), otomatis klik <b>Terima usulan</b>.';
     }
 
     $('optAutoContinue').checked = !!uiState.autoOptions.autoContinue;
@@ -1304,7 +1333,7 @@
           ? tkAction === 'ubah'
             ? 'Siap Adjustment NLP TK (Keputusan: belum → Simpan nilai saya).'
             : 'Siap Terima Usulan TK (status: usulan, keputusan: belum).'
-          : 'Siap memproses 7 Komponen Keuangan (cek: dalam rentang, status: belum).';
+          : 'Siap memproses 7 Komponen Keuangan (usulan donor & nilai final terisi, status: belum).';
     }
 
     $('startBtn').disabled = s.running || isLoginPage();
@@ -1637,12 +1666,12 @@
           $('currentStage').textContent =
             'Tidak ada usaha Tenaga Kerja dengan status "usulan" dan keputusan "belum" pada halaman ini.';
         }
-      } else if (chosenFilters.cek !== 'dalam rentang' || chosenFilters.status !== 'belum') {
+      } else if (chosenFilters.status !== 'belum') {
         $('currentStage').textContent =
-          `Halaman memakai filter Usulan="${chosenFilters.cek || 'Semua'}" / Status="${chosenFilters.status || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
+          `Halaman memakai filter Status="${chosenFilters.status || 'Semua'}". Klik tombol "Filter Wajib" lalu mulai ulang.`;
       } else {
         $('currentStage').textContent =
-          'Tidak ada usaha dengan cek "dalam rentang" dan status "belum" pada halaman ini.';
+          'Tidak ada usaha dengan status "belum" pada halaman ini.';
       }
       return;
     }
@@ -1906,7 +1935,7 @@
         f.status = tkAction === 'ubah' ? '' : 'usulan';
         f.putus = 'belum';
       } else {
-        f.cek = 'dalam rentang';
+        f.cek = '';
         f.status = 'belum';
       }
       f.hal = '1';

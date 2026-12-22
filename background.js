@@ -4,7 +4,7 @@ const DEFAULT_FILTER_BY_MODE = {
     kab: '3273',
     kategori: 'G',
     kelompok: '',
-    cek: 'dalam rentang',
+    cek: '',
     upah: 'lolos',
     nr: '',
     status: 'belum',
@@ -29,7 +29,8 @@ const STORAGE_KEYS = {
   SCHEMAS_BY_MODE: 'schemasByMode',
   ACTIVE_MODE: 'activeMode',
   OPTIONS: 'autoOptions',
-  POPUP: 'popupState'
+  POPUP: 'popupState',
+  RUNNER_STATE: 'runnerState'
 };
 
 const runner = {
@@ -119,7 +120,79 @@ async function broadcastToOriginTabs(message) {
   }
 }
 
+let hydrationPromise = null;
+
+function serializeRunnerState() {
+  return {
+    pausedForLogin: runner.pausedForLogin,
+    pausedForCaptcha: runner.pausedForCaptcha,
+    captchaTabId: runner.captchaTabId,
+    captchaItem: runner.captchaItem,
+    captchaDetails: runner.captchaDetails,
+    listTabId: runner.listTabId,
+    listUrl: runner.listUrl,
+    total: runner.total,
+    done: runner.done,
+    successCount: runner.successCount,
+    skippedCount: runner.skippedCount,
+    errorCount: runner.errorCount,
+    currentItem: runner.currentItem,
+    queue: runner.queue,
+    logs: runner.logs.slice(0, 80),
+    autoContinue: runner.autoContinue,
+    pendingAutoStartTabId: runner.pendingAutoStartTabId,
+    delayMs: runner.delayMs
+  };
+}
+
+async function persistRunnerState() {
+  try {
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.RUNNER_STATE]: serializeRunnerState()
+    });
+  } catch {
+    // ignore storage quota or transient errors
+  }
+}
+
+async function ensureRunnerHydrated() {
+  if (!hydrationPromise) {
+    hydrationPromise = (async () => {
+      try {
+        const data = await chrome.storage.local.get(STORAGE_KEYS.RUNNER_STATE);
+        const saved = data[STORAGE_KEYS.RUNNER_STATE];
+        if (!saved || typeof saved !== 'object' || runner.running) {
+          return;
+        }
+        runner.pausedForLogin = !!saved.pausedForLogin;
+        runner.pausedForCaptcha = !!saved.pausedForCaptcha;
+        runner.captchaTabId = typeof saved.captchaTabId === 'number' ? saved.captchaTabId : null;
+        runner.captchaItem = saved.captchaItem || null;
+        runner.captchaDetails = saved.captchaDetails || null;
+        runner.listTabId = typeof saved.listTabId === 'number' ? saved.listTabId : null;
+        runner.listUrl = saved.listUrl || '';
+        runner.total = Number(saved.total || 0);
+        runner.done = Number(saved.done || 0);
+        runner.successCount = Number(saved.successCount || 0);
+        runner.skippedCount = Number(saved.skippedCount || 0);
+        runner.errorCount = Number(saved.errorCount || 0);
+        runner.currentItem = saved.currentItem || null;
+        runner.queue = Array.isArray(saved.queue) ? saved.queue : [];
+        runner.logs = Array.isArray(saved.logs) ? saved.logs : [];
+        runner.autoContinue = !!saved.autoContinue;
+        runner.pendingAutoStartTabId =
+          typeof saved.pendingAutoStartTabId === 'number' ? saved.pendingAutoStartTabId : null;
+        runner.delayMs = Math.max(0, Number(saved.delayMs ?? 500));
+      } catch {
+        // ignore
+      }
+    })();
+  }
+  await hydrationPromise;
+}
+
 async function broadcastState() {
+  await persistRunnerState();
   await broadcastToOriginTabs({ type: 'BATCH_STATE', state: getPublicState() });
 }
 
@@ -676,18 +749,24 @@ function pageInspectAndWaitForButton(actionType = 'terima') {
 
           const nlp = isAdjust ? classifyBusinessName(h2) : null;
 
-          const komponen = Array.from(form.querySelectorAll('table tbody tr')).map((tr) => {
-            const tds = tr.querySelectorAll('td');
-            const label = tds[0]?.textContent?.trim() || '';
-            const asli = tds[1]?.textContent?.trim() || '';
-            const usulan = tds[2]?.textContent?.trim() || '';
-            const inp = tds[3]?.querySelector('input');
-            const k = inp?.dataset?.k || '';
-            const finalVal = isAdjust && nlp && nlp.values[k] !== undefined
-              ? nlp.values[k]
-              : inp?.value?.trim() || '';
-            return { nama: label, isMissing: false, asli, usulan, finalVal };
-          });
+          const TK_KEYS = new Set(['tk_laki', 'tk_pr', 'tk_dibayar', 'tk_tdk_dibayar']);
+          const komponen = Array.from(form.querySelectorAll('table tbody tr'))
+            .filter((tr) => {
+              const inp = tr.querySelector('input[data-k]');
+              return inp && TK_KEYS.has(inp.dataset.k);
+            })
+            .map((tr) => {
+              const tds = tr.querySelectorAll('td');
+              const label = tds[0]?.textContent?.trim() || '';
+              const asli = tds[1]?.textContent?.trim() || '';
+              const usulan = tds[2]?.textContent?.trim() || '';
+              const inp = tds[3]?.querySelector('input');
+              const k = inp?.dataset?.k || '';
+              const finalVal = isAdjust && nlp && nlp.values[k] !== undefined
+                ? nlp.values[k]
+                : inp?.value?.trim() || '';
+              return { nama: label, isMissing: false, asli, usulan, finalVal };
+            });
 
           const totalMatch = jmlText.match(/total\s+jenis\s+kelamin\s+(\d+)/i);
           const totalTk = isAdjust ? '1' : totalMatch ? totalMatch[1] : '-';
@@ -725,19 +804,9 @@ function pageInspectAndWaitForButton(actionType = 'terima') {
           return;
         }
 
-        // Mode: keuangan — Re-verify cek status == dalam rentang
+        // Mode: keuangan — tidak wajib "dalam rentang"; pastikan kolom Usulan donor & Nilai final terisi
         const stEl = document.getElementById('st');
         const stText = stEl ? stEl.textContent.trim() : '';
-        const hiddenCek = form.querySelector('input[name="cek"]')?.value?.trim() || '';
-        const isDalamRentang = stText.toLowerCase() === 'dalam rentang';
-
-        if (!isDalamRentang) {
-          resolve({
-            skip: true,
-            reason: `Rasio NTB bukan "dalam rentang" (terdeteksi: "${stText || hiddenCek || 'tidak diketahui'}").`
-          });
-          return;
-        }
 
         const idMatch = location.pathname.match(/\/usaha\/([^/?#]+)/);
         const actionAttr = form.getAttribute('action') || '';
@@ -766,19 +835,59 @@ function pageInspectAndWaitForButton(actionType = 'terima') {
         const usulanText =
           calloutTexts.find((t) => /^Usulan:/i.test(t))?.replace(/^Usulan:\s*/i, '') || '';
 
-        const komponen = Array.from(form.querySelectorAll('table tbody tr')).map((tr) => {
-          const tds = tr.querySelectorAll('td');
-          const td0 = tds[0];
-          const isMissing = !!td0?.querySelector('.pill.warn');
-          let label = '';
-          if (td0) {
-            label = td0.childNodes[0]?.textContent?.trim() || td0.textContent.trim();
+        const KEU_KEYS = new Set([
+          'gaji',
+          'biaya_produksi',
+          'biaya_pembelian',
+          'operasional',
+          'non_operasional',
+          'nilai_pendapatan',
+          'pendapatan_lain'
+        ]);
+        const komponen = Array.from(form.querySelectorAll('table tbody tr'))
+          .filter((tr) => {
+            const inp = tr.querySelector('input[data-k]');
+            return inp && KEU_KEYS.has(inp.dataset.k);
+          })
+          .map((tr) => {
+            const tds = tr.querySelectorAll('td');
+            const td0 = tds[0];
+            const isMissing = !!td0?.querySelector('.pill.warn');
+            let label = '';
+            if (td0) {
+              label = td0.childNodes[0]?.textContent?.trim() || td0.textContent.trim();
+            }
+            const asli = tds[1]?.textContent?.trim() || '';
+            const usulan = tds[2]?.textContent?.trim() || '';
+            const finalVal = tds[3]?.querySelector('input')?.value?.trim() || '';
+            return { nama: label, isMissing, asli, usulan, finalVal };
+          });
+
+        const hasNumericVal = (s) => {
+          const t = String(s ?? '').trim();
+          if (!t || /^[-–—]+$/.test(t) || /^(missing|null|none|n\/a|kosong)$/i.test(t)) {
+            return false;
           }
-          const asli = tds[1]?.textContent?.trim() || '';
-          const usulan = tds[2]?.textContent?.trim() || '';
-          const finalVal = tds[3]?.querySelector('input')?.value?.trim() || '';
-          return { nama: label, isMissing, asli, usulan, finalVal };
-        });
+          return /\d/.test(t);
+        };
+
+        const missingUsulan = komponen.filter((r) => !hasNumericVal(r.usulan));
+        const missingFinal = komponen.filter((r) => !hasNumericVal(r.finalVal));
+        if (komponen.length === 0 || missingUsulan.length > 0 || missingFinal.length > 0) {
+          const reasons = [];
+          if (komponen.length === 0) reasons.push('tabel komponen tidak ditemukan');
+          if (missingUsulan.length > 0) {
+            reasons.push(`usulan donor kosong (${missingUsulan.map((r) => r.nama).join(', ')})`);
+          }
+          if (missingFinal.length > 0) {
+            reasons.push(`nilai final kosong (${missingFinal.map((r) => r.nama).join(', ')})`);
+          }
+          resolve({
+            skip: true,
+            reason: `Tidak dapat Terima usulan: ${reasons.join('; ')}.`
+          });
+          return;
+        }
 
         const rentangKategoriEl = Array.from(document.querySelectorAll('aside.side .row')).find((r) =>
           /Rentang kategori/i.test(r.textContent)
@@ -902,8 +1011,30 @@ function pageClickSubmitAction(actionType = 'terima', adjustValues = null) {
       error: `Tombol "${isAdjust ? 'Simpan nilai saya' : 'Terima usulan'}" masih nonaktif.`
     };
   }
-  btn.click();
-  return { ok: true };
+  const origConfirm = window.confirm;
+  const origAlert = window.alert;
+  let capturedAlert = null;
+  let autoConfirmedMsg = null;
+
+  window.confirm = (msg) => {
+    autoConfirmedMsg = String(msg || 'Konfirmasi otomatis');
+    return true;
+  };
+  window.alert = (msg) => {
+    capturedAlert = String(msg || 'Alert dari halaman');
+  };
+
+  try {
+    btn.click();
+  } finally {
+    window.confirm = origConfirm;
+    window.alert = origAlert;
+  }
+
+  if (capturedAlert) {
+    return { ok: false, error: capturedAlert };
+  }
+  return { ok: true, autoConfirmedMsg };
 }
 
 async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan', actionType = 'terima') {
@@ -942,23 +1073,12 @@ async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan', actionType =
     return false;
   };
 
-  if (detectCaptcha()) {
-    return { needsCaptcha: true };
-  }
-
   const isLogin =
     location.pathname === '/login' ||
     (!!document.querySelector('form input[name="username"]') &&
       !!document.querySelector('form input[name="password"]'));
   if (isLogin) {
     return { needsLogin: true };
-  }
-
-  if (!document.querySelector('header.hero')) {
-    return {
-      ok: false,
-      error: 'Halaman respons server tidak valid (kemungkinan error server / gangguan koneksi).'
-    };
   }
 
   const flashErr = document.querySelector('.flash.error');
@@ -977,9 +1097,21 @@ async function pageVerifyAfterSubmit(expectedId, mode = 'keuangan', actionType =
       return {
         ok: true,
         flash: flashText,
-        finalUrl: location.href
+        finalUrl: location.href,
+        nextHasCaptcha: detectCaptcha()
       };
     }
+  }
+
+  if (detectCaptcha()) {
+    return { needsCaptcha: true };
+  }
+
+  if (!document.querySelector('header.hero')) {
+    return {
+      ok: false,
+      error: 'Halaman respons server tidak valid (kemungkinan error server / gangguan koneksi).'
+    };
   }
 
   const flashOther = document.querySelector('.flash.warn, .flash');
@@ -1171,6 +1303,7 @@ async function processSingleBusiness(item) {
       async () => {
         const clickExec = await chrome.scripting.executeScript({
           target: { tabId: bgTab.id },
+          world: 'MAIN',
           args: [actionType, adjustValues],
           func: pageClickSubmitAction
         });
@@ -1178,6 +1311,9 @@ async function processSingleBusiness(item) {
         if (!cr || !cr.ok) {
           clickError = cr?.error || 'Gagal mengklik tombol.';
           throw new Error(clickError);
+        }
+        if (cr.autoConfirmedMsg) {
+          addLog(`[${item.id}] Konfirmasi otomatis disetujui: "${cr.autoConfirmedMsg}"`, 'info');
         }
       },
       35000
@@ -1297,7 +1433,7 @@ async function runQueueLoop() {
     const cekOk =
       itemMode === 'tk'
         ? isAdjust || cekLower === 'usulan' || cekLower === 'ada usulan'
-        : cekLower === 'dalam rentang';
+        : true; // Keuangan: tidak wajib "dalam rentang" — dicek dari kolom usulan donor & nilai final di halaman detail
     const statusLower = (item.status || '').trim().toLowerCase();
     const statusOk = statusLower === 'belum' || statusLower === 'belum diputuskan';
     if (!cekOk || !statusOk) {
@@ -1405,6 +1541,7 @@ async function runQueueLoop() {
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
+    await ensureRunnerHydrated();
     switch (msg?.type) {
       case 'GET_INIT_DATA': {
         const stored = await chrome.storage.local.get([
@@ -1491,7 +1628,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (items.length === 0) {
           sendResponse({
             ok: false,
-            error: 'Tidak ada usaha dengan cek "dalam rentang" dan status "belum" pada halaman ini.'
+            error: 'Tidak ada usaha dengan status "belum" yang memenuhi syarat pada halaman ini.'
           });
           return;
         }
@@ -1520,7 +1657,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             ? items[0]?.actionType === 'ubah'
               ? 'Tenaga Kerja - Adjustment NLP & Simpan Nilai Saya'
               : 'Tenaga Kerja - Terima Usulan (usulan & belum)'
-            : '7 Komponen Keuangan (dalam rentang & belum)';
+            : '7 Komponen Keuangan (usulan donor & nilai final terisi)';
         addLog(`Memulai autoproses ${items.length} usaha [${modeLabel}]...`);
         sendResponse({ ok: true });
         runQueueLoop();
@@ -1618,6 +1755,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 let resumingCaptchaLock = false;
 
 async function tryResumeAfterCaptcha(fromAutoTrigger = false) {
+  await ensureRunnerHydrated();
   if (resumingCaptchaLock) {
     return { ok: false, error: 'Sedang memeriksa status CAPTCHA...' };
   }
@@ -1709,15 +1847,25 @@ async function tryResumeAfterCaptcha(fromAutoTrigger = false) {
 }
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (
-    runner.pausedForCaptcha &&
-    runner.captchaTabId === tabId &&
-    changeInfo.status === 'complete'
-  ) {
-    setTimeout(() => {
-      if (runner.pausedForCaptcha && runner.captchaTabId === tabId) {
-        tryResumeAfterCaptcha(true);
-      }
-    }, 350);
-  }
+  if (changeInfo.status !== 'complete') return;
+  ensureRunnerHydrated().then(() => {
+    if (runner.pausedForCaptcha && runner.captchaTabId === tabId) {
+      setTimeout(() => {
+        if (runner.pausedForCaptcha && runner.captchaTabId === tabId) {
+          tryResumeAfterCaptcha(true);
+        }
+      }, 450);
+    }
+  });
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (resumingCaptchaLock) return;
+  ensureRunnerHydrated().then(() => {
+    if (!resumingCaptchaLock && runner.pausedForCaptcha && runner.captchaTabId === tabId) {
+      runner.captchaTabId = null;
+      addLog('Tab CAPTCHA ditutup. Klik "Lanjutkan Setelah CAPTCHA" untuk melanjutkan antrean.', 'warn');
+      broadcastState();
+    }
+  });
 });
